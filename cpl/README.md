@@ -99,6 +99,15 @@ The scroll wheel as the iDrive knob: `mfl_wheel=knob`, `mfl_wheel_press=select`,
 
 If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_home` binding stay stock CIC so you cannot be stranded without a CIC Main Menu button.
 
+## Decoding without the deblocking filter (`CPLSET/nodeblock.on`)
+
+Experimental, off by default. An empty file `nodeblock.on` in `CPLSET/` on the stick makes the DSP skip H.264's
+deblocking filter from the next Connect after the install; an install without the file switches it back. In a simulator
+this took 12 to 17 % off the decode time of a scrolling home screen; it has not been measured in a car. The picture is
+then not exact: faint block edges and small marks beside text, which stay until the phone's next I frame. It needs the
+DSP blob and libcicplay.so of the same build or newer (an older one ignores it). `plugin.log` says
+`DSP deblocking filter: off`.
+
 ## Languages
 
 The CarPlay page follows the language set on the CIC: the button labels, the settings line under them and the status

@@ -41,4 +41,8 @@ uint32_t avcd_c64avc_out_serial(avcd_t *d);
 void avcd_c64avc_set_lazy_inv(avcd_t *d, int lazy);
 void avcd_c64avc_src_cpu(avcd_t *d);
 
+/* on = 1: the slices of the next decode calls are decoded without the deblocking filter, whatever the stream says
+ * (c64avc_set_no_deblock: faster, not exact). 0: as the stream says (the default). */
+void avcd_c64avc_set_no_deblock(avcd_t *d, int on);
+
 #endif

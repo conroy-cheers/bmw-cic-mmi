@@ -203,6 +203,14 @@ void c64avc_set_callbacks(c64avc_dec_t *dec, c64avc_row_cb row_cb, void *row_cb_
     dec->yield_cb_user = yield_cb_user;
 }
 
+void c64avc_set_no_deblock(c64avc_dec_t *dec, int on)
+{
+    if (dec == NULL || dec->magic != C64AVC_MAGIC) {
+        return;
+    }
+    dec->no_deblock = on ? 1u : 0u;
+}
+
 /* What a row_cb may overwrite (c64avc.h). MAIN is row_dbk + mb + mc_tmp: the row's deblock metadata is used up
  * by c64avc_deblock_mb_row(), the MB batch is flushed at the end of a row and every MB is reset when it is
  * parsed, mc_tmp lives within one MC call. REF is ref_buf: no fetch is outstanding at the end of a row, and the
@@ -1270,6 +1278,10 @@ int c64avc_decode_nal(c64avc_dec_t *dec, const uint8_t *nal, uint32_t nal_len,
         if (rc < 0) {
             dec->errors++;
             return rc;
+        }
+
+        if (dec->no_deblock) {
+            sh.disable_deblocking_idc = 1u;     /* c64avc_set_no_deblock() */
         }
 
         if (sh.pps_id >= C64AVC_MAX_PPS || !dec->pps[sh.pps_id].valid) {

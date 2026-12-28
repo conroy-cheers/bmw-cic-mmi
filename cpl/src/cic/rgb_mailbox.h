@@ -56,6 +56,9 @@
 #define CPR_YCC_W_MASK   (0xfffu << CPR_YCC_W_SHIFT)
 #define CPR_YCC_W(w)     (((w) & CPR_YCC_W_MASK) >> CPR_YCC_W_SHIFT)
 
+/* Host block +0x34 (CPR_H_FLAGS): */
+#define CPR_FLAG_NO_DEBLOCK 0x1u         /* decode without H.264's deblocking filter: faster, not exact */
+
 /* Word indices (byte offset / 4). Host block, read by the DSP as +0x00..+0x3b. */
 enum {
     CPR_H_MAGIC = 0, CPR_H_VERSION, CPR_H_CFG_SEQ, CPR_H_ENABLE, CPR_H_FMT, CPR_H_WIDTH,
@@ -65,7 +68,8 @@ enum {
      * per frame record (cpr_frame_sent); the DSP reads the block twice until both reads
      * agree, and skips the output while sent - decoded >= 2. */
     CPR_H_SENT,
-    /* +0x34: DSP flags, always 0 (the DSP does not read them). */
+    /* +0x34: DSP flags (CPR_FLAG_*, cpr_set_flags), written at the session's start. A DSP build
+     * that does not know them ignores them. */
     CPR_H_FLAGS,
     /* +0x38: buf_bus[2]. At a configuration it is the buffer on the layer (the front,
      * if any): the DSP reaches it third, which needs an ack beyond the configuration's. */
@@ -143,6 +147,8 @@ uint32_t cpr_mailbox_bus(void);
 /* Worker: whether this Connect offered the RGB route (video_dsp.c sends the SEI only then). */
 void cpr_set_stream_on(int on);
 int cpr_stream_on(void);
+/* Worker, once per Connect: the host block's flags word (CPR_FLAG_*) of the sessions that begin after this. */
+void cpr_set_flags(uint32_t flags);
 
 /* video_open (a new /cpl_live stream): a new session id (never 0, never the last one),
  * written to the host block's session word. Returns it, or 0 when the route is off. */

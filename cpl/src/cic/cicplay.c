@@ -1588,6 +1588,11 @@ static void *worker(void *arg)
         goto out;
     }
     g_rgb_offered = 1;
+    {
+        int nd = access(CPL_NODEBLOCK_ON, F_OK) == 0;
+        cpr_set_flags(nd ? CPR_FLAG_NO_DEBLOCK : 0u);
+        LOGI(TAG, "DSP deblocking filter: %s", nd ? "off (" CPL_NODEBLOCK_ON ")" : "on");
+    }
     cpr_set_stream_on(g_rgb_offered);
     /* The phone lays out for the 1280x480 panel. */
     ac.width_px = CPL_WIDE_WIDTH;

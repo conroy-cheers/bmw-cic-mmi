@@ -265,6 +265,10 @@
  * replaces it. */
 #define CPL_FPS 10
 #define CPL_FPS_TXT CPL_DIR "/maxfps.txt"
+/* Exists = the DSP decodes without H.264's deblocking filter: less DSP time per
+ * frame, small picture errors that last until the next I frame. Set from the
+ * stick (CPLSET/nodeblock.on), read by libcicplay at each Connect. */
+#define CPL_NODEBLOCK_ON CPL_DIR "/nodeblock.on"
 /* outputLatencyMicros declared in /info for the media streams (100 "media",
  * 102). 0 as DiPlay and Apple's receiver SDK stub declare, although the DRA300
  * path adds its 200 ms FIFO, up to 147 ms with the DSP (pull) and the DSP's own

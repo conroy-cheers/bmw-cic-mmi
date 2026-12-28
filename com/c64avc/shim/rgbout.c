@@ -99,7 +99,7 @@ const uint8_t *rgbout_host_stage(uint32_t *bytes)
 #define HT_PER_MS 62500u           /* htime counts per ms (inferred, shim_image.h) */
 #define CACHE_PIECE 0x20000u       /* cache_wb_range covers at most 65535 words per call (shim.c) */
 
-/* host block words (+0x30 sent, +0x34 flags: not read, +0x38 third displayable buffer) */
+/* host block words (+0x30 sent, +0x34 flags: rgbout_host_flags, +0x38 third displayable buffer) */
 enum { H_MAGIC, H_VERSION, H_CFG, H_ENABLE, H_FMT, H_W, H_H, H_STRIDE, H_BUF0, H_BUF1, H_ACK, H_SESSION, H_SENT,
        H_FLAGS, H_BUF2, H_WORDS };
 /* DSP block words, at mailbox + 0x40 (+0x4c same, +0x70 decoded, +0x74 skipped, +0x78 ycc, +0x7c dsp_ver) */
@@ -576,6 +576,11 @@ static int read_host(uint8_t *io)
 static int host_ok(const uint32_t *h)
 {
     return h[H_MAGIC] == RGBOUT_HOST_MAGIC && h[H_VERSION] == RGBOUT_VERSION && h[H_SESSION] == R.session;
+}
+
+uint32_t rgbout_host_flags(void)
+{
+    return R.have && host_ok(R.hb) ? R.hb[H_FLAGS] : 0u;
 }
 
 static void window_log(void)
@@ -1945,6 +1950,9 @@ int rgbout_picture(const avcd_out_t *o, uint8_t *io, uint32_t io_bytes, uint8_t 
         LOG((L, "rgb: cfg %d %dx%d stride %d fmt 0x%x buf 0x%x 0x%x 0x%x", h[H_CFG], h[H_W], h[H_H], h[H_STRIDE],
              h[H_FMT], h[H_BUF0], h[H_BUF1], h[H_BUF2]));
         LOG((L, "rgb: picture %dx%d, %s, sent %d (0: old host, no lag cap)", o->y_wd, o->y_ht, m->name, h[H_SENT]));
+        if (h[H_FLAGS])
+            LOG((L, "rgb: host flags 0x%x%s", h[H_FLAGS],
+                 h[H_FLAGS] & RGBOUT_FLAG_NO_DEBLOCK ? " (no deblocking)" : ""));
     }
     e = conv_setup(&cv, h[H_FMT], m);
     if (new_cfg || h[H_FMT] != R.fmt_logged) {
