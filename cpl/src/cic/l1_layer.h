@@ -172,7 +172,7 @@ void l1_assert(const char *why);
  * not report one. The height only decides whether the picture is enlarged (l1_set_upscale). Takes no lock and never
  * waits. */
 void l1_set_size(unsigned w, unsigned h);
-/* Worker, at each Connect: the size offered to the phone when it is smaller than the panel (CPL_UPSCALE_ON), 0, 0 when
+/* Worker, at each Connect: the size offered to the phone when it is smaller than the panel (CPL_PICTURE_TXT), 0, 0 when
  * it is 1280x480. A stream of that size (up to 15 pixels off in either direction) is then enlarged to the whole of L1 by
  * Carmine's scaler (L1EM.VMAG, CSC, CMSS, CMDS) instead of being shown in a cut window; any other stream (screen
  * mirroring) is shown as without it.

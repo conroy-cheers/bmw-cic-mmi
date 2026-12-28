@@ -17,10 +17,11 @@
 #         auxsrc nosvs points the speech check at (empty when there is none: auxsrc's own default).
 # The AirPlay/lockdown state in /mnt/hbdebug/cpl/state is never touched.
 
-# Switch files the stick sets. logs.on, name.txt, drive.txt, buttons.txt and offdelay.txt are only ever set from the
-# stick, never removed (drive.txt: 0 LHD, 1 RHD; buttons.txt: button remappings; offdelay.txt: seconds from the car
-# switched off to CarPlay's disconnect; without one on the stick the car keeps what it has).
-CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt"
+# Switch files the stick sets. The ones in CPL_SET_ONLY are only ever set from the stick, never removed: without one on
+# the stick the car keeps what it has (drive.txt: 0 LHD, 1 RHD; buttons.txt: button remappings; offdelay.txt: seconds
+# from the car switched off to CarPlay's disconnect; logs.on, picture.txt and nodeblock.on: also set by the Settings
+# page's Logging, Picture and Deblocking rows).
+CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt picture.txt nodeblock.on"
 # popups.on: the CIC's popups over a full-screen CarPlay (README, "CIC messages over CarPlay").
 CPL_SWITCHES="nosvs.on popups.on"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
