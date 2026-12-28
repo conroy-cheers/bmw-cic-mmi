@@ -30,6 +30,7 @@
  *    again only when L1 is no longer ours (disabled, capture mode) or for HmiMain's and our own lists. */
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -44,7 +45,7 @@
 
 #include "cp_log.h"
 #include "cpl_paths.h"
-#include "gpu_test.h"
+#include "gpu_scale.h"
 #include "l1_layer.h"
 #include "rgb_mailbox.h"
 
@@ -108,7 +109,17 @@ static struct {
     gf_handle dev, disp, layer, vcap;
     int objs;                        /* dev, display, layer, vcap made */
     const char *objs_fail;
-    struct l1_surface s[L1_NSURF + 1];   /* the last: gpu_test.c's picture, shown instead of the phone's */
+    /* The DSP's, then, with small, the enlarged ones L1 shows instead of them. */
+    struct l1_surface s[L1_NSURF + GPS_NOUT];
+    int small;                       /* s[0..] are gpu_scale.c's sources: rows of GPS_SRC_STRIDE bytes */
+    volatile int scale;              /* and are enlarged (flip thread: 0 after a failure, then shown as they are) */
+    int out;                         /* the enlarged surface L1 was last given */
+    volatile unsigned offer_w, offer_h;  /* the size the phone is asked for (l1_set_offer) */
+    unsigned small_w, small_h;       /* that of these surfaces */
+    volatile unsigned long scaled;
+    unsigned long scaled_all;
+    double scale_sum, scale_max;     /* ms, of the last scaled pictures */
+    int gpu_try;                     /* CPL_GPU_TRY is there */
     int nsurf, zone;
     /* hook */
     int hook;                        /* 1 installed, -1 failed for good, 0 not tried */
@@ -156,10 +167,7 @@ static struct {
     /* register flips: L1's VRAM address per surface, verified at take */
     int regflip, regflip_logged, ruf_logged;
     int learn_left, learn_logged, applied_logged;   /* addresses computed, checked after a driver update */
-    uint32_t da[L1_NSURF + 1];
-    long long gpt_ms;                /* gpu_test.c's picture: up since then, 0 not yet; only while s[L1_NSURF].h */
-    int gpt_under;                   /* the phone's picture that would be the front */
-    uint32_t gpt_ycc;
+    uint32_t da[L1_NSURF + GPS_NOUT];
     /* L1's window: the size of the picture in the front surface, centred. l1_flip sets it with the surface it
      * flips to, so l1c_locked and regs_put_locked write both in the same register update (one vsync). 0 / 0 is the
      * full screen (0 / 479 << 16 | 1280, the driver's own values for our 1279x479 viewports). */
@@ -350,7 +358,7 @@ static int regs_map_locked(const char **code)
  * (on B1107-501-1121A, reading L1M right after a write or gf_layer_update still returns the previous applied
  * value such as 0 or the camera's 0xe0170000 / 0xf0170000). Therefore L1M is built from scratch, never
  * read-modified-written. */
-#define L1M_OURS (L1M_C | L1M_YC | ((L1_STRIDE / 64u) << 16))
+#define L1M_OURS (L1M_C | L1M_YC | (((L1S.small && L1S.front < L1_NSURF ? GPS_SRC_STRIDE : L1_STRIDE) / 64u) << 16))
 
 static void ruf_wait_locked(void);
 static int l1_ours_locked(void);
@@ -1076,10 +1084,13 @@ static int objs_make(const char **code)
 static void surfaces_free_locked(void)
 {
     int i;
-    gpt_free(L1S.s[L1_NSURF].h);
-    for (i = 0; i < L1_NSURF; i++)
+    if (L1S.small)
+        gps_close();
+    for (i = 0; i < L1_NSURF && !L1S.small; i++)
         if (L1S.s[i].h)
             g_l1api.free(L1S.s[i].h);
+    L1S.small = L1S.scale = 0;
+    L1S.small_w = L1S.small_h = 0;
     memset(L1S.s, 0, sizeof L1S.s);
     memset(L1S.da, 0, sizeof L1S.da);
     L1S.nsurf = 0;
@@ -1089,17 +1100,19 @@ static int surface_check(struct l1_surface *s, int i)
 {
     struct cpr_bar b;
     uint64_t len, off;
+    int src = L1S.small && i < L1_NSURF;    /* else 1280x480 pixels of 2 bytes, for gf also 640x480 of 4 */
     g_l1api.info(s->h, &s->info);
     s->paddr = (uint64_t)s->info.paddr_hi << 32 | s->info.paddr_lo;
     LOGI(TAG, "surface %d: sid %u %ux%u format 0x%x stride %u flags 0x%x vaddr %p paddr 0x%llx (zone %d)", i,
          s->info.sid, s->info.w, s->info.h, s->info.format, s->info.stride, s->info.flags, (void *)s->info.vaddr,
          (unsigned long long)s->paddr, L1S.zone);
-    if (s->info.w != L1_W || s->info.h != L1_H || s->info.stride < L1_W * 2u || s->info.stride > 65536u ||
-        (s->info.stride & 3u) || !s->paddr) {
-        LOGE(TAG, "l1.gf.surface_info: surface %d is not 1280x480 with 2 bytes per pixel and a paddr", i);
+    if (L1S.small ? s->info.stride != (src ? GPS_SRC_STRIDE : GPS_OUT_STRIDE) || s->info.h < L1_H || !s->paddr
+                  : s->info.w != L1_W || s->info.h != L1_H || s->info.stride < L1_W * 2u || s->info.stride > 65536u ||
+                        (s->info.stride & 3u) || !s->paddr) {
+        LOGE(TAG, "l1.gf.surface_info: surface %d is not what was asked for (1280x480 with 2 bytes per pixel, or gpu_scale.c's) with a paddr", i);
         return -1;
     }
-    if (s->info.stride != L1_STRIDE)
+    if (!src && s->info.stride != L1_STRIDE)
         LOGW(TAG, "surface %d stride %u, carmine_alloc_surface gives %u", i, s->info.stride, L1_STRIDE);
     len = (uint64_t)s->info.stride * L1_H;
     if (cpr_vram_bus(s->paddr, len, &s->bus) != 0) {
@@ -1121,11 +1134,92 @@ static int surface_check(struct l1_surface *s, int i)
     return 0;
 }
 
+/* CPL_GPU_TRY: how many Connects in a row began with gpu_scale.c and never got to gpu_try_done. */
+static int gpu_try_begin(void)
+{
+    char c = '0';
+    int f = open(CPL_GPU_TRY, O_RDONLY);
+    if (f >= 0) {
+        if (read(f, &c, 1) != 1 || c < '0' || c > '9')
+            c = '0';
+        close(f);
+    }
+    if (c - '0' >= CPL_GPU_TRIES) {
+        LOGW(TAG, "l1.gpu.off: %c Connects in a row ended while Carmine was enlarging its first pictures (" CPL_GPU_TRY
+                  "): not tried again until Settings > Picture is pushed", c);
+        return -1;
+    }
+    c++;
+    f = open(CPL_GPU_TRY, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f < 0 || write(f, &c, 1) != 1 || fsync(f) != 0) {
+        LOGW(TAG, "l1.gpu.off: " CPL_GPU_TRY " not written (errno %d): not enlarged", errno);
+        if (f >= 0)
+            close(f);
+        return -1;
+    }
+    close(f);
+    L1S.gpu_try = 1;
+    return 0;
+}
+
+static void gpu_try_done(void)
+{
+    if (L1S.gpu_try)
+        unlink(CPL_GPU_TRY);
+    L1S.gpu_try = 0;
+}
+
+/* The surfaces for a smaller picture that Carmine enlarges. 0 there; else none, and the 1280x480 ones take it. */
+static int small_make(void)
+{
+    static const int zones[2] = {2, 1};
+    struct gps_surface src[GPS_NSRC], out[GPS_NOUT];
+    int z, i;
+    if (L1S.small_w < 2 || L1S.small_w > GPS_SRC_W || gpu_try_begin() != 0)
+        return -1;
+    for (z = 0; z < 2; z++)
+        if (gps_open(L1S.dev, zones[z], (int)L1S.small_w, (int)L1S.small_h, src, out) == 0)
+            break;
+    if (z == 2) {
+        gpu_try_done();                  /* it says no, but nothing hangs */
+        return -1;
+    }
+    L1S.zone = zones[z];
+    for (i = 0; i < L1_NSURF + GPS_NOUT; i++) {
+        const struct gps_surface *g = i < L1_NSURF ? &src[i] : &out[i - L1_NSURF];
+        L1S.s[i].h = g->h;
+        L1S.s[i].info = g->info;
+    }
+    L1S.small = 1;
+    L1S.nsurf = L1_NSURF;
+    for (i = 0; i < L1_NSURF + GPS_NOUT; i++)
+        if (surface_check(&L1S.s[i], i) != 0) {
+            surfaces_free_locked();
+            gpu_try_done();
+            return -1;
+        }
+    L1S.scale = 1;
+    L1S.out = 0;
+    L1S.scaled = 0;
+    L1S.scale_sum = L1S.scale_max = 0;
+    meminfo_log("after the surfaces for enlarging");
+    return 0;
+}
+
 static int surfaces_make(const char **code)
 {
     static const int zones[2] = {2, 1};
     int z, i, rc;
+    unsigned w = L1S.offer_w, h = L1S.offer_h;
     meminfo_log("before the surfaces");
+    L1S.small = L1S.scale = 0;
+    L1S.small_w = w;
+    L1S.small_h = h;
+    rc = small_make();
+    L1S.small_w = w;                     /* also when there are none: asked again only for another size */
+    L1S.small_h = h;
+    if (rc == 0)
+        return 0;
     for (z = 0; z < 2; z++) {
         L1S.zone = zones[z];
         rc = g_l1api.zone(L1S.dev, L1S.zone);
@@ -1150,6 +1244,8 @@ static int surfaces_make(const char **code)
         if (L1S.nsurf == L1_NSURF)
             break;
         surfaces_free_locked();
+        L1S.small_w = w;
+        L1S.small_h = h;
     }
     g_l1api.zone(L1S.dev, 0);
     if (L1S.nsurf != L1_NSURF) {
@@ -1163,25 +1259,6 @@ static int surfaces_make(const char **code)
             return -1;
         }
     return 0;
-}
-
-/* gpu_test.c, once, on a new route's surfaces. Its picture is kept as one more surface, which l1_flip shows. */
-static void gpu_test_locked(void)
-{
-    gf_handle h = NULL;
-    uint32_t da = 0;
-    if (access(CPL_GPUTEST_ON, F_OK) != 0)
-        return;
-    if (unlink(CPL_GPUTEST_ON) != 0) {
-        LOGW(TAG, CPL_GPUTEST_ON " cannot be removed (errno %d): no GPU test", errno);
-        return;
-    }
-    sync();                              /* removed for good before anything can hang */
-    if (gpt_run(L1S.dev, L1S.zone, &h, &da)) {
-        L1S.s[L1_NSURF].h = h;
-        L1S.da[L1_NSURF] = da;
-        L1S.gpt_ms = 0;
-    }
 }
 
 int l1_setup(struct l1_surface s[L1_NSURF], const char **code)
@@ -1224,7 +1301,6 @@ int l1_setup(struct l1_surface s[L1_NSURF], const char **code)
     L1S.stats_l1c = L1S.l1c_fixes;
     L1S.stats_rflips = L1S.rflips;
     handlers_install();
-    gpu_test_locked();
     rc = 0;
 out:
     pthread_mutex_unlock(&g_l1m);
@@ -1237,6 +1313,7 @@ void l1_surfaces_free(void)
     if (L1S.mode_on || L1S.nsurf) {
         handback_locked("surfaces freed");
         surfaces_free_locked();
+        gpu_try_done();
         LOGI(TAG, "the L1 surfaces freed");
     }
     L1S.mode_on = L1S.want = L1S.paused = L1S.blocked = 0;
@@ -1245,6 +1322,19 @@ void l1_surfaces_free(void)
         L1S.autost = AUTO_OFF;
     pthread_mutex_unlock(&g_l1m);
 }
+
+void l1_set_offer(unsigned w, unsigned h)
+{
+    L1S.offer_w = w <= GPS_SRC_W ? w : 0;
+    L1S.offer_h = w <= GPS_SRC_W ? h : 0;
+}
+
+int l1_offer_changed(void)
+{
+    return L1S.mode_on && (L1S.offer_w != L1S.small_w || L1S.offer_h != L1S.small_h);
+}
+
+l1_auto_fn l1_armed(void) { return L1S.autost == AUTO_ARMED ? L1S.auto_fn : NULL; }
 
 uint32_t l1_fmt(void)
 {
@@ -1577,33 +1667,83 @@ static void window_for_picture_locked(uint32_t ycc)
              (unsigned)ws, w);
 }
 
-/* The front surface and L1's window: the phone's picture, or gpu_test.c's while that is up. The window goes with the
- * surface: both are written in one register update, applied at one vsync. */
-static void front_locked(int idx, uint32_t ycc)
+#define SCALE_LOG_EVERY 300
+#define SCALE_SLOW_EVERY 60
+#define SCALE_SLOW_MS 20.0           /* longer than this on average: the picture is smoother not enlarged */
+#define SCALE_SURE 20                /* so many enlarged: CPL_GPU_TRY goes (l1_tick) */
+
+/* Flip thread, without g_l1m (HmiMain's camera list must never wait for Carmine's drawing): the DSP's picture in idx
+ * enlarged, when it has the size asked for (screen mirroring's has its own). The surface to show; idx itself when it is not
+ * enlarged; -1 when L1 has not yet applied the last flip, so that neither enlarged surface is free. */
+static int scaled_surface(int idx, uint32_t ycc)
 {
-    L1S.gpt_under = idx;
-    L1S.gpt_ycc = ycc;
-    if (L1S.s[L1_NSURF].h && (!L1S.gpt_ms || l1_now_ms() - L1S.gpt_ms < GPT_SHOW_MS)) {
-        L1S.front = L1_NSURF;
+    double ms = 0;
+    int out;
+    if (!L1S.scale)
+        return idx;
+    if (!(ycc & CPR_YCC_VALID) || CPR_YCC_W(ycc) != L1S.small_w || L1S.sps_w != L1S.small_w || L1S.sps_h != L1S.small_h) {
+        gps_other_size();
+        return idx;
+    }
+    if (L1S.asserting && L1S.ruf_late) {
+        pthread_mutex_lock(&g_l1m);
+        if (L1S.asserting)
+            ruf_wait_locked();
+        pthread_mutex_unlock(&g_l1m);
+        if (L1S.asserting && L1S.ruf_late)
+            return -1;
+    }
+    out = !L1S.out;
+    if (gps_draw(idx, out, &ms) != 0) {
+        L1S.scale = 0;
+        LOGE(TAG, "l1.gpu.draw: not enlarged any more: shown at its own size");
+        return idx;
+    }
+    L1S.out = out;
+    L1S.scaled++;
+    L1S.scaled_all++;
+    L1S.scale_sum += ms;
+    if (ms > L1S.scale_max)
+        L1S.scale_max = ms;
+    if (L1S.scaled == 1)
+        LOGI(TAG, "first picture enlarged: %ux%u in %.1f ms", L1S.small_w, L1S.small_h, ms);
+    if (L1S.scaled % SCALE_SLOW_EVERY == 0) {
+        double avg = L1S.scale_sum / SCALE_SLOW_EVERY;
+        if (L1S.scaled == SCALE_SLOW_EVERY || L1S.scaled % SCALE_LOG_EVERY == 0 || avg > SCALE_SLOW_MS)
+            LOGI(TAG, "enlarged %lu pictures; the last %d: %.1f ms on average, %.1f at most", L1S.scaled, SCALE_SLOW_EVERY,
+                 avg, L1S.scale_max);
+        if (avg > SCALE_SLOW_MS) {
+            L1S.scale = 0;               /* from the next picture on */
+            LOGW(TAG, "l1.gpu.slow: over %.0f ms: pictures are shown at their own size until the next Connect",
+                 SCALE_SLOW_MS);
+        }
+        L1S.scale_sum = L1S.scale_max = 0;
+    }
+    return L1_NSURF + out;
+}
+
+/* The front surface and L1's window, which goes with it: both are written in one register update, applied at one vsync. */
+static void front_locked(int show, uint32_t ycc)
+{
+    L1S.front = show;
+    if (show >= L1_NSURF) {              /* enlarged: the full screen */
         L1S.win_wp = 0;
         L1S.win_ws = L1_WS_FULL;
-        if (!L1S.gpt_ms && L1S.asserting) {
-            L1S.gpt_ms = l1_now_ms();
-            LOGI(TAG, "the GPU test's picture is up for %d s", GPT_SHOW_MS / 1000);
-        }
         return;
     }
-    L1S.front = idx;
     window_for_picture_locked(ycc);
 }
 
 int l1_flip(int idx, uint32_t ycc)
 {
-    int rc = 0;
+    int rc = 0, show;
     if (idx < 0 || idx >= L1_NSURF)
         return 22;                       /* not a surface of ours: nothing touched (rgb_route.c never passes one) */
+    show = scaled_surface(idx, ycc);
+    if (show < 0)
+        return L1_FLIP_LATE;
     pthread_mutex_lock(&g_l1m);
-    front_locked(idx, ycc);
+    front_locked(show, ycc);
     if ((ycc & CPR_YCC_VALID) && (ycc & ~CPR_YCC_W_MASK) != (L1S.ycc & ~CPR_YCC_W_MASK)) {
         LOGI(TAG, "colour: ycc 0x%08x: %s range out, stream matrix %u %s range%s%s -> L1 matrix BT.601 limited (reset)",
              (unsigned)ycc, (ycc & CPR_YCC_FULL) ? "full" : "limited", (unsigned)CPR_YCC_MC(ycc),
@@ -1644,17 +1784,6 @@ void l1_timer(void)
     if ((L1S.autost == AUTO_SHOWN || L1S.autost == AUTO_HELD || (L1S.autost == AUTO_BACK && L1S.again)) &&
         now - L1S.auto_ms >= (long long)g_l1t.auto_ms)
         auto_watch(now);
-    if (L1S.asserting && L1S.front == L1_NSURF && !L1S.gpt_ms)
-        L1S.gpt_ms = now;                /* no second picture since the take */
-    if (L1S.asserting && L1S.front == L1_NSURF && L1S.gpt_ms && now - L1S.gpt_ms >= GPT_SHOW_MS) {
-        pthread_mutex_lock(&g_l1m);
-        if (L1S.asserting && L1S.front == L1_NSURF) {    /* no new picture of the phone's: its last one */
-            front_locked(L1S.gpt_under, L1S.gpt_ycc);
-            keep_locked(A_FLIP);
-            LOGI(TAG, "the GPU test's picture is down");
-        }
-        pthread_mutex_unlock(&g_l1m);
-    }
     if (!L1S.asserting || now - L1S.last_assert_ms < (long long)g_l1t.timer_ms)
         return;
     pthread_mutex_lock(&g_l1m);
@@ -1685,6 +1814,8 @@ void l1_tick(void)
 {
     long long now = l1_now_ms();
     pthread_mutex_lock(&g_l1m);
+    if (L1S.gpu_try && L1S.scaled >= SCALE_SURE)
+        gpu_try_done();
     if (L1S.post_ms && now >= L1S.post_ms && L1S.regs) {
         volatile uint32_t *r = L1S.regs;
         L1S.post_ms = 0;

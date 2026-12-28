@@ -6672,6 +6672,7 @@ static int picture_step() {
     if (f < 0) return 0;
     ok = write(f, t, n) == n; fsync(f); close(f);
     if (!ok || rename(CPL_PICTURE_TXT ".new", CPL_PICTURE_TXT) != 0) return 0;
+    unlink(CPL_GPU_TRY);                 /* enlarging given up (l1_layer.c): tried again */
     clog_val("settings: picture from the next Connect, width * 1000 + height", w * 1000 + h);
     return 1;
 }

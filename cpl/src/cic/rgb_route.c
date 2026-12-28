@@ -772,6 +772,20 @@ static int surfaces_setup(void)
     return 0;
 }
 
+/* The DSP idle, the flip thread paused: surfaces made for another picture size are not this display's. 0 usable. */
+static int surfaces_refit(void)
+{
+    l1_auto_fn fn = l1_armed();
+    if (!R.have || !l1_offer_changed())
+        return 0;
+    surfaces_free("the picture's size was changed");
+    if (surfaces_setup() != 0)
+        return -1;
+    if (fn)
+        l1_arm(fn);
+    return 0;
+}
+
 static const char *fmt_name(uint32_t fmt)
 {
     static const char *const ycc[16] = {
@@ -841,7 +855,7 @@ static void configure(void)
         R.cfg_seq = 1;
     c.cfg_seq = R.cfg_seq;
     c.fmt = l1_fmt();
-    c.width = RGB_W;
+    c.width = R.stride / 2 < RGB_W ? R.stride / 2 : RGB_W;   /* rows of 1024 pixels for a smaller picture */
     c.height = RGB_H;
     c.stride = R.stride;
     slots_for(R.front, slot);
@@ -970,6 +984,8 @@ int cicplay_rgb_start(void)
         quiesce_begin(P_RECONF);
         return 0;
     }
+    if (surfaces_refit() != 0)
+        return -5;
     configure();
     R.phase = P_RUN;
     return 0;
@@ -1096,6 +1112,10 @@ int cicplay_rgb_poll(void)
         /* WAIT: a display started during a stop must not be shown before its own first
          * picture; a display already shown stays shown (the plugin acts on SHOWING once). */
         if (quiesced(now)) {
+            if (surfaces_refit() != 0) {
+                fail("l1.setup.refit");
+                return CPL_RGBST_FAILED;
+            }
             configure();
             R.phase = P_RUN;
         }

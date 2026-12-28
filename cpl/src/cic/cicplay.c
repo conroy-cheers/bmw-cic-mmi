@@ -966,7 +966,7 @@ static int upscale_size(int *w, int *h)
         LOGW(TAG, CPL_PICTURE_TXT " ignored: want WIDTHxHEIGHT, even, 640..1280 x 240..480");
     if (*w == CPL_WIDE_WIDTH && *h == CPL_HEIGHT)
         return 0;
-    LOGI(TAG, "smaller picture: %dx%d, shown at that size (" CPL_PICTURE_TXT ")", *w, *h);
+    LOGI(TAG, "smaller picture: %dx%d, enlarged by Carmine if it can (" CPL_PICTURE_TXT ")", *w, *h);
     return 1;
 }
 
@@ -992,8 +992,10 @@ static int mirror_start(struct session *s, const struct airplay_config *ac, stru
     mc.listen_address = ac->listen_address;
     /* Offer a square 1040x1040 box (above iOS's 720p floor) so 19.5:9 phones fit to 1040x480 in landscape
      * and 480x1040 in portrait (which the DSP rotates 90 deg CCW to 1040x480), filling full 480px height. */
-    mc.width_px = 1040;     /* whatever CarPlay is offered (CPL_PICTURE_TXT): the route is always 1280 wide */
-    mc.height_px = 1040;
+    mc.width_px = 1040;
+    if (ac->width_px <= 1024)
+        mc.width_px = 1024; /* a smaller CarPlay picture (CPL_PICTURE_TXT): the DSP's rows are 1024 pixels then */
+    mc.height_px = mc.width_px;
     mc.max_fps = ac->max_fps;
     g_mirror_live = 0;
     g_mirror_ready = 0;
@@ -2235,12 +2237,15 @@ static void *worker(void *arg)
     /* The phone lays out for the 1280x480 panel. */
     ac.width_px = CPL_WIDE_WIDTH;
     {
-        /* or for a smaller picture of the same physical size, shown unscaled in the middle */
+        /* or for a smaller picture of the same physical size, enlarged to the panel (l1_layer.h, l1_set_offer) */
         int w = 0, h = 0;
         if (upscale_size(&w, &h)) {
             ac.width_px = w;
             ac.height_px = h;
+        } else {
+            w = h = 0;
         }
+        l1_set_offer((unsigned)w, (unsigned)h);
     }
     ac.view_areas[0].width = ac.width_px;
     ac.view_areas[0].height = ac.height_px;

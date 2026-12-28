@@ -444,9 +444,11 @@ struct cpl_location {
  * in HUD, or CPLSET/arrows.on on the stick. Read at each Connect. */
 #define CPL_ARROWS_ON CPL_DIR "/arrows.on"
 #define CPL_ARROWTEST_ON CPL_DIR "/arrowtest.on" /* a test arrow without a route at the next Connect; removed after it */
-/* Exists = at the next Connect gpu_test.c tries once whether Carmine's 3D engine enlarges a picture (gpu_test.h); removed
- * before it starts, so that a CIC restarted by it does not try again. Parked only. CPLSET/gputest.on on the stick. */
-#define CPL_GPUTEST_ON CPL_DIR "/gputest.on"
+/* While Carmine's 3D engine is being set up to enlarge a smaller picture, and until it has done so for a while: a digit, the
+ * Connects in a row that did not get that far (a CIC restarted by it?). From CPL_GPU_TRIES on it is left alone, until
+ * Settings > Picture is pushed. */
+#define CPL_GPU_TRY CPL_DIR "/gpu.try"
+#define CPL_GPU_TRIES 2
 
 /* The phone's route guidance (iAP2 0x5201 / 0x5202), cicplay_guidance(). type: the maneuver's kind as the phone numbers
  * it; angle: the way out, clockwise from straight on; unit: 0 km, 1 mi, 2 m, 3 yd, 4 ft. */

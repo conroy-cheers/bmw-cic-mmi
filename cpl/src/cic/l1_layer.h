@@ -143,6 +143,8 @@ void l1_handback(const char *why);
  * shows the picture as without l1_arm. 0 armed. */
 typedef int (*l1_auto_fn)(int ev);
 int l1_arm(l1_auto_fn fn);
+/* fn while it waits for the first picture, else NULL (to arm again after a new l1_setup). */
+l1_auto_fn l1_armed(void);
 /* Plugin, at its own show and at every way out (after the hand-back): 0 the flip thread has put no list up since the
  * arm; 1 it has, and HmiMain's own has to go back (or ours up again); 2 it has and ours is still the one shown. Ends it:
  * nothing is shown again by the flip thread after it, nor after l1_handback, nor after l1_take until the flip thread has
@@ -160,10 +162,19 @@ void l1_assert(const char *why);
  * as before. The window is not written here: l1_flip writes it with each picture's surface, in the same register
  * update, from the width the DSP reports with that picture (CPR_YCC_W). This width stands in only when the DSP does
  * not report one. The height counts only for a picture of the stream's own width. Takes no lock and never waits.
- * Carmine does not enlarge such a picture (E60, 28 Dec 2026): its scaler (L1EM.VMAG, CSC, CMSS, CMDS) has no effect on L1
+ * A picture of the size asked for (l1_set_offer) is enlarged to the full screen instead, where that works. Not by
+ * Carmine's scaler (E60, 28 Dec 2026): it (L1EM.VMAG, CSC, CMSS, CMDS) has no effect on L1
  * in normal mode, and in capture mode with the video input off L1 shows address 0 (CBDA0) whatever CBOA says, in single
  * and in ring buffer mode. */
 void l1_set_size(unsigned w, unsigned h);
+/* Worker, once per Connect before the route starts: the size the phone is asked for when it is smaller than the panel, else
+ * 0, 0. l1_setup then makes the DSP's surfaces with rows of 1024 pixels and two more, and l1_flip has Carmine's 3D engine
+ * enlarge each picture of that size (gpu_scale.c). If that does not work, or for a size wider than 1024, all is as
+ * without it: the picture at its own size, centred. Takes no lock. */
+void l1_set_offer(unsigned w, unsigned h);
+/* 1: the surfaces there were made for another l1_set_offer (a start before the last stop was over): free them, set up
+ * again. */
+int l1_offer_changed(void);
 /* HmiMain's show lists on display 0 so far (through the hook; the plugin's own, by dlsym, are not counted). The
  * plugin re-shows its list only when this count changes, since blindly re-showing blanks L1 each time. */
 unsigned long l1_hmi_shows(void);
