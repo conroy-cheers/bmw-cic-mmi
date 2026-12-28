@@ -134,7 +134,7 @@ DSP blob and libcicplay.so of the same build or newer (an older one ignores it).
 
 ## Picture size (**Settings > Picture**, `CPLSET/picture.txt`)
 
-Experimental, **not yet tried in a car**; without a choice the picture is 1280x480, as before. The phone can be asked for a
+Experimental; without a choice the picture is 1280x480, as before. The phone can be asked for a
 smaller picture, which the DSP decodes in less time and Carmine enlarges to the panel; it is softer. **Apple CarPlay >
 Settings > Picture** steps through the sizes and shows the one chosen; it applies at the next Connect (Disconnect, then
 Connect), without a restart of the CIC:
@@ -150,9 +150,12 @@ Connect), without a restart of the CIC:
 The size is kept in `/mnt/hbdebug/cpl/picture.txt`. A `picture.txt` in `CPLSET/` on the stick sets it at the install; without one the car keeps what it has. Any other size can
 be written into the file: `WIDTHxHEIGHT`, even numbers, 640 to 1280 by 240 to 480, 8:3 to keep the shape.
 
-Not known: which sizes the iPhone accepts, and whether the scaler works outside the reversing camera's mode; if it does
-not, the picture stands small in the top left corner: choose 1280x480 again. After trying it, check the reversing camera's
-picture. `plugin.log` says `smaller picture:` at Connect and `enlarging` with the first picture.
+An iPhone accepted 960x360 and 800x300 in an E60 (28 Dec 2026); copying a picture to Carmine took 32 ms at 1280x480, 20 ms at
+960x360 and 12 ms at 800x300. **The enlarging itself has not worked in a car yet**: the first version left the picture small
+in the top left corner, because Carmine enlarges only a layer in capture mode. This version uses that mode, with the video
+input off, and is untested in a car. It reads back whether Carmine shows our pictures; if not, the picture stands unscaled
+at the top, with black beside and below it: choose 1280x480 again. After trying it, check the reversing camera's picture.
+`plugin.log` or `cicplay.log` says `smaller picture:` at Connect, and `enlarging` with `followed` or `NOT followed`.
 
 ## Settings on the CIC (Settings button)
 

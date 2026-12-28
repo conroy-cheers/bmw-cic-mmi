@@ -165,12 +165,17 @@ static struct {
     volatile unsigned sps_w, sps_h;
     /* Enlarging (l1_set_upscale). up_w, up_h: the size offered (0: none). up_src: CMSS for the picture in the front
      * surface, 0 when it is not enlarged. up_em: L1EM.VMAG is set by us. cap: the Capture 0 page, for the process.
-     * cap_saved: CSC, CMSS, CMDS as the camera had them (cap_have). */
+     * cap_saved: CSC, CMSS, CMDS, CBM, CBOA, CBLA as the camera had them (cap_have). scan: SCAN_*, how L1 is read in
+     * capture mode; scan_miss: flips in a row that CBDA0 did not follow, scan_good: those it did. */
     volatile unsigned up_w, up_h;
     uint32_t up_src;
     int up_em, cap_have, cap_failed, up_logged, cap_logged;
     volatile uint32_t *cap;
-    uint32_t cap_saved[3];
+    int cap_ours;                    /* cap_put: CBM and CBOA as we last wrote them */
+    uint32_t cap_put[2];
+    uint32_t cap_saved[6];
+    int scan, scan_miss, scan_logged;
+    unsigned long scan_good;
     int ruf_late;                    /* the last RUF wait ended without the hardware applying the registers */
     unsigned long rflips, rflip_gf, reg_fixes, ruf_timeouts, stats_rflips, late_flips;
     double ruf_max_ms;
@@ -357,6 +362,18 @@ static int regs_map_locked(const char **code)
 #define L1M_OURS (L1M_C | L1M_YC | ((L1_STRIDE / 64u) << 16))
 
 /* ---------------- the enlarging scaler (g_l1m held; l1_set_upscale) ---------------- */
+enum { SCAN_SINGLE, SCAN_RING, SCAN_NONE };
+static const char *const k_scan_name[] = {"single buffer", "ring buffer", "none"};
+#define SCAN_MISSES 6                    /* flips in a row not followed: the next mode */
+#define SCAN_DA_MASK 0x0fffffffu
+/* L1 is read in capture mode: a picture is enlarged and the camera's registers are kept. */
+static int scan_locked(void) { return L1S.up_src && L1S.cap && L1S.cap_have && L1S.scan < SCAN_NONE; }
+static uint32_t l1m_locked(void) { return scan_locked() ? L1M_OURS | L1M_CS : L1M_OURS; }
+static uint32_t scan_cbm(void)
+{
+    return (L1S.scan == SCAN_SINGLE ? L1C_CBM_SBUF : 0u) | (L1_STRIDE / 64u) << 16 | 1u;
+}
+static uint32_t scan_cbla(uint32_t da) { return L1S.scan == SCAN_SINGLE ? da : da + (L1_H - 2u) * L1_STRIDE; }
 #ifndef __QNXNTO__
 static volatile uint32_t *g_test_cap;
 #endif
@@ -408,10 +425,10 @@ static int cap_map_locked(void)
 static void cap_log_locked(const char *when)
 {
     volatile uint32_t *c = L1S.cap;
-    if (c && L1S.cap_logged++ < 12)
-        LOGI(TAG, "scaler registers, %s: CSC 0x%08x CMSS 0x%08x CMDS 0x%08x (VCM 0x%08x CBM 0x%08x)", when,
+    if (c && L1S.cap_logged++ < 16)
+        LOGI(TAG, "scaler registers, %s: CSC 0x%08x CMSS 0x%08x CMDS 0x%08x (VCM 0x%08x CBM 0x%08x CBOA 0x%08x CBLA 0x%08x)", when,
              (unsigned)c[L1C_CSC], (unsigned)c[L1C_CMSS], (unsigned)c[L1C_CMDS], (unsigned)c[L1C_VCM],
-             (unsigned)c[L1C_CBM]);
+             (unsigned)c[L1C_CBM], (unsigned)c[L1C_CBOA], (unsigned)c[L1C_CBLA]);
 }
 
 /* Before the capture is unbound: the camera's values. Not again until they have been put back. */
@@ -422,6 +439,9 @@ static void cap_save_locked(void)
     L1S.cap_saved[0] = L1S.cap[L1C_CSC];
     L1S.cap_saved[1] = L1S.cap[L1C_CMSS];
     L1S.cap_saved[2] = L1S.cap[L1C_CMDS];
+    L1S.cap_saved[3] = L1S.cap[L1C_CBM];
+    L1S.cap_saved[4] = L1S.cap[L1C_CBOA];
+    L1S.cap_saved[5] = L1S.cap[L1C_CBLA];
     L1S.cap_have = 1;
     cap_log_locked("the camera's, before our take");
 }
@@ -445,6 +465,12 @@ static void cap_restore_locked(void)
     L1S.cap[L1C_CSC] = L1S.cap_saved[0];
     L1S.cap[L1C_CMSS] = L1S.cap_saved[1];
     L1S.cap[L1C_CMDS] = L1S.cap_saved[2];
+    if (L1S.cap_ours && L1S.cap[L1C_CBM] == L1S.cap_put[0] && L1S.cap[L1C_CBOA] == L1S.cap_put[1]) {
+        L1S.cap[L1C_CBM] = L1S.cap_saved[3];      /* the buffer, unless the driver has set one meanwhile */
+        L1S.cap[L1C_CBOA] = L1S.cap_saved[4];
+        L1S.cap[L1C_CBLA] = L1S.cap_saved[5];
+    }
+    L1S.cap_ours = 0;
     L1S.cap_have = 0;
 }
 
@@ -455,17 +481,66 @@ static int scaler_differs_locked(void)
     if (!L1S.up_src)
         return L1S.up_em && (L1S.regs[L1R_L1EM] & L1EM_VMAG_MASK) != 0;
     return (L1S.regs[L1R_L1EM] & L1EM_VMAG_MASK) != L1EM_VMAG_ON || L1S.cap[L1C_CMSS] != L1S.up_src ||
-           L1S.cap[L1C_CMDS] != ((L1_W / 2u) << 16 | L1_H) ||
+           L1S.cap[L1C_CMDS] != ((L1_W / 2u) << 16 | L1_H) || L1S.cap[L1C_CBM] != scan_cbm() ||
+           L1S.cap[L1C_CBOA] != L1S.da[L1S.front] || L1S.cap[L1C_CBLA] != scan_cbla(L1S.da[L1S.front]) ||
            L1S.cap[L1C_CSC] != ((h * 2048u / L1_H) << 16 | w * 2048u / L1_W);
 }
 
-/* With the surface, before DCM2 = 3. L1EM is written whole: the driver leaves 0 there for our layer. */
+/* The capture has a video input (the camera): its registers are not ours. The picture goes on unscaled. */
+static void window_calc(unsigned w, uint32_t *wp, uint32_t *ws);
+static void scan_yield_locked(void)
+{
+    if (!L1S.up_src || !L1S.cap || !(L1S.cap[L1C_VCM] & L1C_VCM_VIE))
+        return;
+    LOGI(TAG, "enlarging: the video input is on (VCM 0x%08x): not enlarged", (unsigned)L1S.cap[L1C_VCM]);
+    window_calc((L1S.up_src >> 16) * 2u, &L1S.win_wp, &L1S.win_ws);
+    L1S.up_src = 0;
+}
+
+/* After a flip in capture mode is applied: does L1 show the new surface? CBDA0 (L1DA's place) says what it shows. If not,
+ * the old one may still be scanned out: late (no ack, flipped again). Never: the next mode. */
+static void scan_check_locked(uint32_t da)
+{
+    volatile uint32_t *r = L1S.regs;
+    double t0 = l1_now_msf();
+    int hit;
+    while (!(hit = (r[L1R_L1DA] & SCAN_DA_MASK) == (da & SCAN_DA_MASK)) && l1_now_msf() - t0 < 40.0) {
+        struct timespec ts = {0, 1000000L};
+        nanosleep(&ts, NULL);
+    }
+    if (L1S.scan_logged < 16 && (!hit || !L1S.scan_good)) {
+        L1S.scan_logged++;
+        LOGI(TAG, "enlarging, %s: wrote CBOA 0x%08x, shown (CBDA0) 0x%08x: %s after %.0f ms", k_scan_name[L1S.scan],
+             (unsigned)da, (unsigned)r[L1R_L1DA], hit ? "followed" : "NOT followed", l1_now_msf() - t0);
+    }
+    if (hit) {
+        L1S.scan_good++;
+        L1S.scan_miss = 0;
+        return;
+    }
+    L1S.ruf_late = 1;
+    if (++L1S.scan_miss < SCAN_MISSES)
+        return;
+    L1S.scan_miss = 0;
+    L1S.scan++;
+    if (L1S.scan < SCAN_NONE)
+        LOGI(TAG, "enlarging: now %s mode", k_scan_name[L1S.scan]);
+    else
+        LOGE(TAG, "l1.scaler.scan: L1 does not follow our pictures in capture mode: shown unscaled until the next Connect");
+}
+
+/* With the surface, before L1M and DCM2 = 3. L1EM is written whole: the driver leaves 0 there for our layer. */
 static void scaler_put_locked(void)
 {
     uint32_t w = (L1S.up_src >> 16) * 2u, h = L1S.up_src & 0x3ffu;
     if (L1S.up_src)
         cap_save_locked();               /* never written before the camera's values are kept (normally at the take) */
-    if (L1S.up_src && L1S.cap_have) {
+    if (scan_locked()) {
+        uint32_t da = L1S.da[L1S.front];
+        L1S.cap[L1C_CBM] = L1S.cap_put[0] = scan_cbm();
+        L1S.cap[L1C_CBOA] = L1S.cap_put[1] = da;
+        L1S.cap[L1C_CBLA] = scan_cbla(da);
+        L1S.cap_ours = 1;
         L1S.cap[L1C_CSC] = (h * 2048u / L1_H) << 16 | w * 2048u / L1_W;
         L1S.cap[L1C_CMSS] = L1S.up_src;
         L1S.cap[L1C_CMDS] = (L1_W / 2u) << 16 | L1_H;
@@ -516,18 +591,21 @@ static void l1c_locked(int why)
     if (!r)
         return;
     da = L1S.da[L1S.front];
+    scan_yield_locked();
     window_get_locked(&wp, &ws);
     m = r[L1R_L1M];                      /* applied (for the log only) */
     da_before = r[L1R_L1DA];
     d = r[L1R_DCM2];
     em = r[L1R_L1EM];
-    r[L1R_L1DA] = da;
-    r[L1R_L1DA2] = da;
-    r[L1R_L1M] = L1M_OURS;
+    scaler_put_locked();                 /* (the driver's update cleared L1EM) */
+    if (!scan_locked()) {                /* in capture mode the same place is CBDA0, read by scan_check_locked */
+        r[L1R_L1DA] = da;
+        r[L1R_L1DA2] = da;
+    }
+    r[L1R_L1M] = l1m_locked();
     /* The driver programmed the window from our 1279x479 viewports: cut it to the front picture's width */
     r[L1R_L1WP] = wp;
     r[L1R_L1WS] = ws;
-    scaler_put_locked();                 /* (the driver's update cleared L1EM) */
     r[L1R_DCM2] = 3u;                    /* RUM | RUF, as devg-carmine writes it */
     L1S.l1c_fixes++;
     if (d & 2u)
@@ -540,7 +618,7 @@ static void l1c_locked(int why)
         L1S.l1c_logged = 1;
         LOGI(TAG, "L1M.L1C set (%s): L1M 0x%08x L1DA 0x%08x written (applied before: L1M 0x%08x L1DA 0x%08x), DCM2 was "
                   "0x%x (RUF %s), L1EM 0x%08x (VMAG %u, CAOFS 0x%x), L1WP 0x%08x, L1WS 0x%08x",
-             k_assert_name[why], (unsigned)L1M_OURS, (unsigned)da, (unsigned)m, (unsigned)da_before,
+             k_assert_name[why], (unsigned)l1m_locked(), (unsigned)da, (unsigned)m, (unsigned)da_before,
              (unsigned)(d & 0xffffu),
              (d & 2u) ? "pending: joined the driver's vsync" : "clear: one frame without our L1M/L1DA",
              (unsigned)em, (unsigned)((em >> 24) & 3u), (unsigned)(em & L1EM_CAOFS_MASK), (unsigned)r[L1R_L1WP],
@@ -609,7 +687,7 @@ static void regflip_learn_locked(void)
                  (unsigned)r[L1R_L1M], (unsigned)r[L1R_DCM1], (unsigned)a, L1S.learn_left);
         return;
     }
-    if (!l1_ours_locked() || a != L1S.da[f] || a2 != a) {
+    if (!l1_ours_locked() || (!scan_locked() && (a != L1S.da[f] || a2 != a))) {   /* capture mode: scan_check_locked */
         if (L1S.learn_logged++ < 3)
             LOGE(TAG, "l1.regs.l1da: after BAR3 update (applied, DCM2 0x%x): L1M 0x%08x DCM1 0x%08x L1DA 0x%08x "
                       "+0x38 0x%08x L1EM 0x%08x, expected L1DA 0x%08x (surface %d paddr 0x%llx - VRAM 0x%llx): flips "
@@ -636,11 +714,12 @@ static void regflip_learn_locked(void)
     }
 }
 
-/* L1 still shows our surface in YC normal mode and is enabled: only then may registers alone carry it. */
+/* L1 still shows our surface in YC normal mode (or in capture mode with our stride, enlarged) and is enabled: only then may registers alone carry it. */
 static int l1_ours_locked(void)
 {
     volatile uint32_t *r = L1S.regs;
-    return r && (r[L1R_DCM1] & L1_DCM1_L1E) && (r[L1R_L1M] & (L1M_YC | L1M_CS)) == L1M_YC;
+    return r && (r[L1R_DCM1] & L1_DCM1_L1E) &&
+           ((r[L1R_L1M] & (L1M_YC | L1M_CS)) == L1M_YC || (L1S.up_em && r[L1R_L1M] == (L1M_OURS | L1M_CS)));
 }
 
 /* Waits for the hardware to apply the registers (RUF back to 0, manual DCM2): the old front is off the screen when this
@@ -679,11 +758,12 @@ static int regs_put_locked(int why)
     volatile uint32_t *r = L1S.regs;
     uint32_t da = L1S.da[L1S.front], wp, ws;
     int put = why == A_FLIP;
+    scan_yield_locked();
     window_get_locked(&wp, &ws);
     if ((r[L1R_L1EM] & L1EM_CAOFS_MASK) != 0 && L1S.l1em_logged++ < 5)
         LOGE(TAG, "l1.regs.l1em: L1EM 0x%08x has non-zero CAOFS 0x%x during %s", (unsigned)r[L1R_L1EM],
              (unsigned)(r[L1R_L1EM] & L1EM_CAOFS_MASK), k_assert_name[why]);
-    if (r[L1R_L1M] != L1M_OURS || r[L1R_L1DA] != da || r[L1R_L1DA2] != da || r[L1R_L1WP] != wp ||
+    if (r[L1R_L1M] != l1m_locked() || (!scan_locked() && (r[L1R_L1DA] != da || r[L1R_L1DA2] != da)) || r[L1R_L1WP] != wp ||
         r[L1R_L1WS] != ws || scaler_differs_locked()) {
         if (why != A_FLIP)
             L1S.reg_fixes++;
@@ -691,15 +771,19 @@ static int regs_put_locked(int why)
     }
     if (!put)
         return 0;
-    r[L1R_L1DA] = da;
-    r[L1R_L1DA2] = da;
-    r[L1R_L1M] = L1M_OURS;
+    scaler_put_locked();
+    if (!scan_locked()) {                /* in capture mode the same place is CBDA0, read by scan_check_locked */
+        r[L1R_L1DA] = da;
+        r[L1R_L1DA2] = da;
+    }
+    r[L1R_L1M] = l1m_locked();
     r[L1R_L1WP] = wp;
     r[L1R_L1WS] = ws;
-    scaler_put_locked();
     r[L1R_DCM2] = 3u;
     ruf_wait_locked();
-    if (L1S.up_src && !L1S.up_logged) {
+    if (scan_locked())
+        scan_check_locked(da);
+    if (scan_locked() && !L1S.up_logged) {
         L1S.up_logged = 1;
         LOGI(TAG, "enlarging %ux%u to %ux%u: L1EM 0x%08x applied (VMAG %u, wrote 2)",
              (unsigned)(L1S.up_src >> 16) * 2u, (unsigned)(L1S.up_src & 0x3ffu), (unsigned)L1_W, (unsigned)L1_H,
@@ -710,7 +794,7 @@ static int regs_put_locked(int why)
         L1S.applied_logged = 1;
         LOGI(TAG, "register flip applied (%s): L1M 0x%08x (wrote 0x%08x), L1DA 0x%08x +0x38 0x%08x (wrote 0x%08x), "
                   "DCM2 0x%x",
-             k_assert_name[why], (unsigned)r[L1R_L1M], (unsigned)L1M_OURS, (unsigned)r[L1R_L1DA],
+             k_assert_name[why], (unsigned)r[L1R_L1M], (unsigned)l1m_locked(), (unsigned)r[L1R_L1DA],
              (unsigned)r[L1R_L1DA2], (unsigned)da, (unsigned)(r[L1R_DCM2] & 0xffffu));
     }
     return 1;
@@ -888,6 +972,7 @@ static int take_locked(const char *why)
     rc = assert_locked(A_TAKE);
     if (rc == 0)
         regflip_learn_locked();
+    L1S.scan_miss = 0;
     LOGI(TAG, "L1 taken (%s): capture unbound, front surface sid %u, update rc %d, colour %s range (ycc 0x%08x); "
               "take %lu",
          why, L1S.s[L1S.front].info.sid, rc, ycc_full(L1S.ycc) ? "full" : "limited", (unsigned)L1S.ycc, L1S.takes);
@@ -1670,6 +1755,9 @@ void l1_set_upscale(unsigned w, unsigned h)
     L1S.up_h = h;
     L1S.up_w = w;
     L1S.up_logged = 0;
+    L1S.scan = SCAN_SINGLE;              /* tried anew at each Connect */
+    L1S.scan_miss = L1S.scan_logged = 0;
+    L1S.scan_good = 0;
     pthread_mutex_unlock(&g_l1m);
 }
 
@@ -1694,7 +1782,8 @@ static void window_for_picture_locked(uint32_t ycc)
         w = L1S.sps_w;
     window_calc(w, &wp, &ws);
     L1S.up_src = 0;
-    if (w == L1S.sps_w && l1_upscales(w, L1S.sps_h) && cap_map_locked() == 0) {
+    if (w == L1S.sps_w && l1_upscales(w, L1S.sps_h) && L1S.scan < SCAN_NONE && cap_map_locked() == 0 &&
+        !(L1S.cap[L1C_VCM] & L1C_VCM_VIE)) {
         L1S.up_src = (uint32_t)(w / 2u) << 16 | (L1S.sps_h & ~1u);
         wp = 0;
         ws = L1_WS_FULL;

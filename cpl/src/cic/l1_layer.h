@@ -49,14 +49,18 @@
 #define L1_REG_CAP0 0x200000u
 #define L1C_VCM (0x00u / 4)
 #define L1C_CSC (0x04u / 4)         /* source / display size x 2048: vertical in bits 31-16, horizontal in bits 15-0 */
-#define L1C_CBM (0x10u / 4)
+#define L1C_CBM (0x10u / 4)         /* buffer mode: SBUF, stride / 64 in bits 23-16, bit 0 long bursts */
+#define L1C_CBM_SBUF 0x40000000u    /* one buffer, its address managed by software */
+#define L1C_VCM_VIE 0x80000000u     /* the video input is captured */
+#define L1C_CBOA (0x14u / 4)        /* the capture buffer: its start; in capture mode (L1M.L1CS) L1 is read from here */
+#define L1C_CBLA (0x18u / 4)        /* its limit: ring mode CBOA + (lines - 2) * stride, single buffer mode CBOA */
 #define L1C_CMSS (0x48u / 4)        /* source size: width / 2 in bits 25-16, lines in bits 9-0 */
 #define L1C_CMDS (0x4cu / 4)        /* display size: width / 2 in bits 26-16, lines in bits 9-0 */
 #define L1R_L1WP (0x124u / 4)
 #define L1R_L1WS (0x128u / 4)
 #define L1M_C 0x80000000u           /* direct colour, 16 bits per pixel (0: indirect, 8 bits per pixel) */
 #define L1M_YC 0x40000000u
-#define L1M_CS 0x20000000u          /* capture mode (the camera): never touched */
+#define L1M_CS 0x20000000u          /* capture mode: the camera's, and ours while a smaller picture is enlarged */
 /* libgf iod_layer_update (B1107 0x1efe0, B1009 0x1efa0): bit 0 clears wait_vsync so carmine_layer_update_end (0x23c20,
  * vsyncworkaround = 0) returns immediately after programming L1 and writing DCM2 = 3, letting l1c_locked overwrite
  * L1DA / L1DA2 / L1M_OURS before the next vsync latches 0. */
@@ -174,10 +178,13 @@ void l1_assert(const char *why);
 void l1_set_size(unsigned w, unsigned h);
 /* Worker, at each Connect: the size offered to the phone when it is smaller than the panel (CPL_PICTURE_TXT), 0, 0 when
  * it is 1280x480. A stream of that size (up to 15 pixels off in either direction) is then enlarged to the whole of L1 by
- * Carmine's scaler (L1EM.VMAG, CSC, CMSS, CMDS) instead of being shown in a cut window; any other stream (screen
+ * Carmine's scaler (L1EM.VMAG, CSC, CMSS, CMDS, CBM, CBOA, CBLA) instead of being shown in a cut window; any other stream (screen
  * mirroring) is shown as without it.
- * The manual describes the scaler only for L1 in capture mode (L1M.L1CS 1), ours is in normal mode: NOT KNOWN to work
- * until seen in a car. If it does not, the picture stands unscaled in the top left corner.
+ * The scaler works on L1 in capture mode only (L1M.L1CS 1; in normal mode the picture stood unscaled in the top left
+ * corner, E60, 28 Dec 2026). So while enlarging L1 is in capture mode with the video input off, and a flip is the
+ * capture buffer's address (CBOA). Whether the hardware follows it is read back from CBDA0 (= L1DA in that mode) with
+ * every flip: first the single buffer mode is tried, then the ring mode; if neither follows, the picture is shown
+ * unscaled in a cut window. NOT YET SEEN in a car. While the video input is on, nothing of the capture's is touched.
  * The scaler's registers are saved before the capture is unbound and put back before it is bound again. */
 void l1_set_upscale(unsigned w, unsigned h);
 /* 1: a stream of this size is one l1_set_upscale's size covers. */
