@@ -35,6 +35,8 @@ The stick is `out/usb/` (copy its contents to the root of a FAT32 stick); `out/c
 without the MFi identity, and `out/cic_cpl-recovery.zip` is a stick that uninstalls CarPlay. `--no-blob` builds
 without the DSP decoder blobs (the TI tools are then not needed).
 
+With Nix, `nix build` does all of this, the compilers' set-up included: [`nix/README.md`](../nix/README.md).
+
 ## Supported HmiMain builds
 
 | HmiMain build                             | Date       | DSP image | Status |

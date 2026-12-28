@@ -15,6 +15,8 @@ Each plugin's README says how to build it.
 | `com/wireless/realtek/`               | Realtek's RTL8821CU Wi-Fi and Bluetooth firmware        |
 | [`com/instmenu/`](com/instmenu/README.md) | One stick for both plugins, chosen with the iDrive knob |
 
+The CarPlay stick can also be built with Nix, compilers included: [`nix/`](nix/README.md).
+
 Clone with `--recurse-submodules` (or run `git submodule update --init --recursive` after a plain clone).
 
 ## Required CIC coding
