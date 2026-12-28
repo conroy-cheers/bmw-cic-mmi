@@ -155,6 +155,12 @@ tried in an E60 (28 Dec 2026) and did nothing for our pictures: it takes only wh
 accepted 960x360 and 800x300 there; copying a picture to Carmine took 33 ms at 1280x480, 19 ms at 960x360, 13 ms at 800x300.
 `cicplay.log` says `smaller picture:` at Connect.
 
+**GPU test, parked only, once** (`CPLSET/gputest.on`): can Carmine's 3D engine enlarge the picture instead? BMW's driver draws a
+scaled copy with it when the source's rows are a power of two pixels long. At the next Connect the test times that, then draws
+a 960x360 test picture as 1280x480 with commands of its own and shows it for 12 seconds before CarPlay's picture. A mistake
+there can freeze the screen until the CIC restarts; the file is removed before the test starts, so it does not run again.
+`cicplay.log` has the result under `gputest`.
+
 ## Settings on the CIC (Settings button)
 
 The CarPlay page has four buttons, Connect, Disconnect, Phones and **Settings**, then a blank line and the status line

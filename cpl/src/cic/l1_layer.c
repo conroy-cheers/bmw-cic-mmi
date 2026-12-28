@@ -44,6 +44,7 @@
 
 #include "cp_log.h"
 #include "cpl_paths.h"
+#include "gpu_test.h"
 #include "l1_layer.h"
 #include "rgb_mailbox.h"
 
@@ -107,7 +108,7 @@ static struct {
     gf_handle dev, disp, layer, vcap;
     int objs;                        /* dev, display, layer, vcap made */
     const char *objs_fail;
-    struct l1_surface s[L1_NSURF];
+    struct l1_surface s[L1_NSURF + 1];   /* the last: gpu_test.c's picture, shown instead of the phone's */
     int nsurf, zone;
     /* hook */
     int hook;                        /* 1 installed, -1 failed for good, 0 not tried */
@@ -155,7 +156,10 @@ static struct {
     /* register flips: L1's VRAM address per surface, verified at take */
     int regflip, regflip_logged, ruf_logged;
     int learn_left, learn_logged, applied_logged;   /* addresses computed, checked after a driver update */
-    uint32_t da[L1_NSURF];
+    uint32_t da[L1_NSURF + 1];
+    long long gpt_ms;                /* gpu_test.c's picture: up since then, 0 not yet; only while s[L1_NSURF].h */
+    int gpt_under;                   /* the phone's picture that would be the front */
+    uint32_t gpt_ycc;
     /* L1's window: the size of the picture in the front surface, centred. l1_flip sets it with the surface it
      * flips to, so l1c_locked and regs_put_locked write both in the same register update (one vsync). 0 / 0 is the
      * full screen (0 / 479 << 16 | 1280, the driver's own values for our 1279x479 viewports). */
@@ -1072,6 +1076,7 @@ static int objs_make(const char **code)
 static void surfaces_free_locked(void)
 {
     int i;
+    gpt_free(L1S.s[L1_NSURF].h);
     for (i = 0; i < L1_NSURF; i++)
         if (L1S.s[i].h)
             g_l1api.free(L1S.s[i].h);
@@ -1160,6 +1165,25 @@ static int surfaces_make(const char **code)
     return 0;
 }
 
+/* gpu_test.c, once, on a new route's surfaces. Its picture is kept as one more surface, which l1_flip shows. */
+static void gpu_test_locked(void)
+{
+    gf_handle h = NULL;
+    uint32_t da = 0;
+    if (access(CPL_GPUTEST_ON, F_OK) != 0)
+        return;
+    if (unlink(CPL_GPUTEST_ON) != 0) {
+        LOGW(TAG, CPL_GPUTEST_ON " cannot be removed (errno %d): no GPU test", errno);
+        return;
+    }
+    sync();                              /* removed for good before anything can hang */
+    if (gpt_run(L1S.dev, L1S.zone, &h, &da)) {
+        L1S.s[L1_NSURF].h = h;
+        L1S.da[L1_NSURF] = da;
+        L1S.gpt_ms = 0;
+    }
+}
+
 int l1_setup(struct l1_surface s[L1_NSURF], const char **code)
 {
     int rc = -1, i;
@@ -1200,6 +1224,7 @@ int l1_setup(struct l1_surface s[L1_NSURF], const char **code)
     L1S.stats_l1c = L1S.l1c_fixes;
     L1S.stats_rflips = L1S.rflips;
     handlers_install();
+    gpu_test_locked();
     rc = 0;
 out:
     pthread_mutex_unlock(&g_l1m);
@@ -1552,15 +1577,33 @@ static void window_for_picture_locked(uint32_t ycc)
              (unsigned)ws, w);
 }
 
+/* The front surface and L1's window: the phone's picture, or gpu_test.c's while that is up. The window goes with the
+ * surface: both are written in one register update, applied at one vsync. */
+static void front_locked(int idx, uint32_t ycc)
+{
+    L1S.gpt_under = idx;
+    L1S.gpt_ycc = ycc;
+    if (L1S.s[L1_NSURF].h && (!L1S.gpt_ms || l1_now_ms() - L1S.gpt_ms < GPT_SHOW_MS)) {
+        L1S.front = L1_NSURF;
+        L1S.win_wp = 0;
+        L1S.win_ws = L1_WS_FULL;
+        if (!L1S.gpt_ms && L1S.asserting) {
+            L1S.gpt_ms = l1_now_ms();
+            LOGI(TAG, "the GPU test's picture is up for %d s", GPT_SHOW_MS / 1000);
+        }
+        return;
+    }
+    L1S.front = idx;
+    window_for_picture_locked(ycc);
+}
+
 int l1_flip(int idx, uint32_t ycc)
 {
     int rc = 0;
     if (idx < 0 || idx >= L1_NSURF)
         return 22;                       /* not a surface of ours: nothing touched (rgb_route.c never passes one) */
     pthread_mutex_lock(&g_l1m);
-    L1S.front = idx;
-    /* the window goes with the surface: both are written below in one register update, applied at one vsync */
-    window_for_picture_locked(ycc);
+    front_locked(idx, ycc);
     if ((ycc & CPR_YCC_VALID) && (ycc & ~CPR_YCC_W_MASK) != (L1S.ycc & ~CPR_YCC_W_MASK)) {
         LOGI(TAG, "colour: ycc 0x%08x: %s range out, stream matrix %u %s range%s%s -> L1 matrix BT.601 limited (reset)",
              (unsigned)ycc, (ycc & CPR_YCC_FULL) ? "full" : "limited", (unsigned)CPR_YCC_MC(ycc),
@@ -1601,6 +1644,17 @@ void l1_timer(void)
     if ((L1S.autost == AUTO_SHOWN || L1S.autost == AUTO_HELD || (L1S.autost == AUTO_BACK && L1S.again)) &&
         now - L1S.auto_ms >= (long long)g_l1t.auto_ms)
         auto_watch(now);
+    if (L1S.asserting && L1S.front == L1_NSURF && !L1S.gpt_ms)
+        L1S.gpt_ms = now;                /* no second picture since the take */
+    if (L1S.asserting && L1S.front == L1_NSURF && L1S.gpt_ms && now - L1S.gpt_ms >= GPT_SHOW_MS) {
+        pthread_mutex_lock(&g_l1m);
+        if (L1S.asserting && L1S.front == L1_NSURF) {    /* no new picture of the phone's: its last one */
+            front_locked(L1S.gpt_under, L1S.gpt_ycc);
+            keep_locked(A_FLIP);
+            LOGI(TAG, "the GPU test's picture is down");
+        }
+        pthread_mutex_unlock(&g_l1m);
+    }
     if (!L1S.asserting || now - L1S.last_assert_ms < (long long)g_l1t.timer_ms)
         return;
     pthread_mutex_lock(&g_l1m);
