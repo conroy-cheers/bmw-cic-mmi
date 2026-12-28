@@ -151,7 +151,7 @@ The size is kept in `/mnt/hbdebug/cpl/picture.txt`. A `picture.txt` in `CPLSET/`
 be written into the file: `WIDTHxHEIGHT`, even numbers, 640 to 1280 by 240 to 480, 8:3 to keep the shape.
 
 **The picture is not enlarged**: it stands at its own size in the middle of the screen, black around it. Carmine's scaler was
-tried in an E60 (28 Dec 2026) and works for the camera's input only. So for now this is a test of the decode time. The iPhone
+tried in an E60 (28 Dec 2026) and did nothing for our pictures: it takes only what comes in at its video input (camera, DVD). So for now this is a test of the decode time. The iPhone
 accepted 960x360 and 800x300 there; copying a picture to Carmine took 33 ms at 1280x480, 19 ms at 960x360, 13 ms at 800x300.
 `cicplay.log` says `smaller picture:` at Connect.
 
