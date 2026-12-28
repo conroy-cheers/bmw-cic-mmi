@@ -15,9 +15,10 @@
 #         never touched.
 # The AirPlay/lockdown state in /mnt/hbdebug/cpl/state is never touched.
 
-# Switch files the stick sets. logs.on, name.txt, drive.txt, buttons.txt and picture.txt are only ever set from the stick, never
-# removed (drive.txt: 0 LHD, 1 RHD; buttons.txt: button remappings; picture.txt: the picture's size, also set by the page's Picture button; without one on the stick the car keeps what it has).
-CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt picture.txt"
+# Switch files the stick sets. The ones in CPL_SET_ONLY are only ever set from the stick, never removed: without one on
+# the stick the car keeps what it has (drive.txt: 0 LHD, 1 RHD; buttons.txt: button remappings; logs.on, picture.txt and
+# nodeblock.on: also set by the CarPlay page's Logging, Picture and Deblocking buttons).
+CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt picture.txt nodeblock.on"
 CPL_SWITCHES="nosvs.on"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
 

@@ -108,10 +108,10 @@ namespace {
 enum {
     ACTION_BACK_MAIN = 303,
     ACTION_CONNECT = 381, ACTION_DISCONNECT = 387, ACTION_LOGS = 304,
-    ACTION_AUTO = 389, ACTION_PICTURE = 390,
+    ACTION_AUTO = 389, ACTION_PICTURE = 390, ACTION_DEBLOCK = 391,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
-    MODEL_BTN_FIRST = 440,   /* 440..444: button labels, in CPL_W_BTN_* order */
+    MODEL_BTN_FIRST = 440,   /* 440..445: button labels, in CPL_W_BTN_* order */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
     CP_SCREEN = 410, CP_KEYS = 411,
     CP_EVENT_VISIBLE = 11, CP_PARAM_VISIBLE = 23,
@@ -247,7 +247,7 @@ static void sh_picture(int* w, int* h) {
     cpl_picture_parse(t, w, h);
 }
 static void sh_buttons(void* a) {
-    for (int i = 0; i < 5; ++i) {   /* CPL_W_BTN_CONNECT.. in model order */
+    for (int i = 0; i < 6; ++i) {   /* CPL_W_BTN_CONNECT.. in model order */
         char b[64];
         unsigned n = cpl_word_put(b, 0, sizeof b - CPL_PICTURE_TEXT - 2, CPL_W_BTN_CONNECT + i, sh_lang);
         b[n] = 0;
@@ -256,6 +256,9 @@ static void sh_buttons(void* a) {
             sh_picture(&w, &h);
             n = sh_put_str(b, n, ": ");
             cpl_picture_put(b + n, w, h);
+        } else if (CPL_W_BTN_CONNECT + i == CPL_W_BTN_DEBLOCK) {   /* "Deblocking: on" */
+            n = sh_put_str(b, n, ": ");
+            b[cpl_word_put(b, n, sizeof b, sh_file_exists(CPL_NODEBLOCK_ON) ? CPL_W_OFF : CPL_W_ON, sh_lang)] = 0;
         }
         sh_ui(a, MODEL_BTN_FIRST + i, b);
     }
@@ -641,7 +644,18 @@ static bool onPicture(void* obj, const bmw::Parcel&) {
     if (ok) sh_clog_val("picture size from the next Connect: width * 1000 + height", w * 1000 + h);
     else sh_clog_val("[cpl.picture.write_failed] picture.txt not written, errno", errno);
     sh_buttons(obj);                     /* what the file really holds now */
-    sh_status(obj, ok ? CPL_MSG_PICTURE_SET : CPL_MSG_OPERATION_FAILED);
+    sh_status(obj, ok ? CPL_MSG_NEXT_CONNECT : CPL_MSG_OPERATION_FAILED);
+    return true;
+}
+/* H.264's deblocking filter on or off (CPL_NODEBLOCK_ON there = off), as Picture taken at the next Connect. */
+static bool onDeblock(void* obj, const bmw::Parcel&) {
+    int off = !sh_file_exists(CPL_NODEBLOCK_ON);
+    if (off) sh_touch(CPL_NODEBLOCK_ON, 1); else unlink(CPL_NODEBLOCK_ON);
+    int ok = sh_file_exists(CPL_NODEBLOCK_ON) == off;
+    if (ok) sh_clog(off ? "deblocking off from the next Connect" : "deblocking on from the next Connect");
+    else sh_clog_val("[cpl.deblock.write_failed] nodeblock.on not changed, errno", errno);
+    sh_buttons(obj);
+    sh_status(obj, ok ? CPL_MSG_NEXT_CONNECT : CPL_MSG_OPERATION_FAILED);
     return true;
 }
 static bool onLocation(void*, const bmw::Parcel& parcel) {
@@ -906,6 +920,7 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_AUTO, &onAuto);
     sh_add(app, ACTION_LOGS, &onLogs);
     sh_add(app, ACTION_PICTURE, &onPicture);
+    sh_add(app, ACTION_DEBLOCK, &onDeblock);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);

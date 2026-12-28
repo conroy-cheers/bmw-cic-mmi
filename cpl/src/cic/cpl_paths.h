@@ -266,8 +266,9 @@
 #define CPL_FPS 10
 #define CPL_FPS_TXT CPL_DIR "/maxfps.txt"
 /* Exists = the DSP decodes without H.264's deblocking filter: less DSP time per
- * frame, small picture errors that last until the next I frame. Set from the
- * stick (CPLSET/nodeblock.on), read by libcicplay at each Connect. */
+ * frame, small picture errors that last until the next I frame. Set by the
+ * page's Deblocking button and from the stick (CPLSET/nodeblock.on), read by
+ * libcicplay at each Connect. */
 #define CPL_NODEBLOCK_ON CPL_DIR "/nodeblock.on"
 /* The size of the picture offered to the phone, "960x360" (cpl_picture.h has the
  * limits). Smaller than the panel: less to decode, a softer picture, enlarged to

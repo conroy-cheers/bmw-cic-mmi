@@ -19,6 +19,7 @@
 #define CPL_MSG_BTN_AUTO "Auto-open"
 #define CPL_MSG_BTN_LOGS "Logging"
 #define CPL_MSG_BTN_PICTURE "Picture" /* then ": 960x360" */
+#define CPL_MSG_BTN_DEBLOCK "Deblocking" /* then ": on" or ": off" */
 
 /* ---- Connect ---- */
 #define CPL_MSG_UNSUPPORTED_VERSION "Unsupported Version" /* no profile */
@@ -37,7 +38,7 @@
 #define CPL_MSG_DSP_LINK_FAILED "Video link failed"
 #define CPL_MSG_LOGS_OFF "Logs OFF"
 #define CPL_MSG_LOGS_ON "Logs ON"
-#define CPL_MSG_PICTURE_SET "Picture size changes at the next Connect"
+#define CPL_MSG_NEXT_CONNECT "Changes at the next Connect" /* Picture, Deblocking */
 
 /* ---- Settings line (under the buttons): "Auto:on Log:on" ---- */
 #define CPL_MSG_SET_AUTO "Auto:"
