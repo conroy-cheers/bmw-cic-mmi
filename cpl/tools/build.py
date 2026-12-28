@@ -236,6 +236,10 @@ class Tool:
         self.env['PATH'] = str(self.bin) + os.pathsep + self.env['PATH']
 
     def run(self, tool, args):
+        if '-c' in args:
+            # g++ 3.3 names anonymous namespaces with random characters (some in .dynsym), other ones in every build:
+            # seeded with the source's name, the same sources give the same files
+            args = list(args) + [f'-frandom-seed={args[args.index("-c") + 1]}']
         cmd = [str(self.bin / exe(tool))] + [str(a) for a in args]
         for _ in range(10):  # the old cygwin toolchain fails transiently on fork
             r = subprocess.run(cmd, env=self.env, cwd=ROOT, capture_output=True, text=True)
