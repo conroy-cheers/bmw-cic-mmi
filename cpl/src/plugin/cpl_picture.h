@@ -35,17 +35,22 @@ static inline int cpl_picture_parse(const char *text, int *w, int *h)
     return 1;
 }
 
-/* "WxH" and a 0 to out (CPL_PICTURE_TEXT bytes); its length. */
+/* "WxH" and a 0 to out (CPL_PICTURE_TEXT bytes); its length. Divides by a constant only: a variable divisor would make
+ * CPPlugin.so import libgcc's __sdivsi3_i4, which the build refuses (SFUNC_MEMBERS in tools/build.py). */
 static inline unsigned cpl_picture_put(char *out, int w, int h)
 {
-    unsigned n = 0;
-    int i, d, v;
+    unsigned n = 0, k, v;
+    char digit[10];
+    int i;
     for (i = 0; i < 2; i++) {
-        v = i ? h : w;
-        for (d = 1000; d > 1 && v < d; d /= 10)
-            ;
-        for (; d; d /= 10)
-            out[n++] = (char)('0' + v / d % 10);
+        v = (unsigned)(i ? h : w);
+        k = 0;
+        do {
+            digit[k++] = (char)('0' + v % 10u);
+            v /= 10u;
+        } while (v);
+        while (k)
+            out[n++] = digit[--k];
         if (!i)
             out[n++] = 'x';
     }
