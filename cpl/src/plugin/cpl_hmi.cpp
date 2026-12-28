@@ -22,6 +22,7 @@ int open(const char*, int, ...);
 int write(int, const void*, unsigned int);
 int close(int);
 int read(int, void*, unsigned int);
+long lseek(int, long, int);
 int fsync(int);
 int unlink(const char*);
 int rename(const char*, const char*);
@@ -140,6 +141,7 @@ int cicplay_take_request_ui(void);
 int cicplay_call_state(void);
 void cicplay_night(int);
 void cicplay_screen_visible(int);
+int cicplay_guidance(struct cpl_guidance*);
 }
 
 namespace {
@@ -705,6 +707,7 @@ static void visible_event(int vis) {
 #include "ptt_stock.h"
 #include "mfl_roller.h"
 #include "dark_mode.h"
+#include "hud_arrow.h"
 #include "cpl_picture.h"
 #include "tui_key_scan.h"
 #include "cpl_buttons.h"
@@ -746,6 +749,9 @@ static const IbaProfile* iba_profile_select() {
 static int auto_busy_control();
 static void auto_tick(void*);
 static void dark_tick(long);
+static void hud_tick(long);
+static int hud_needs_tick();
+static void* volatile g_nav_obj = 0;               /* HmiMain's CPxyNavigation, from gps_hook */
 static int auto_is_shutdown();
 static void auto_fail_control(const char*);
 static const char* volatile g_iba_msg = "";
@@ -2583,6 +2589,7 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
+        hud_tick(now);
     }
     {   /* player ended: tell the poll thread */
         static int s_prev = AUTO_IDLE;
@@ -2613,7 +2620,7 @@ static void auto_tick(void* app) {
         if (g_auto_player.phase == AUTO_STARTING || g_auto_player.phase == AUTO_PLAYING) { g_v.begin_wait = 0; g_auto_player.stop(b, mono_ms()); }
     }
     if (!g_cam) menu_hold(mono_ms());
-    int voice = !abort && (voice_needs_tick() || prompt_needs_tick());
+    int voice = !abort && (voice_needs_tick() || prompt_needs_tick() || hud_needs_tick());
     pthread_mutex_lock(g_auto_mtx);
     g_auto_need_tick = !g_auto_abort && (g_auto_player.active() || voice || g_v.begin_wait || g_rgb_pending);
     g_auto_phase_seen = g_auto_player.phase;
@@ -3137,7 +3144,7 @@ static void* cp_poll_thread(void*) {
         if (g_ao_running && g_live_disp && g_session_shown && (unsigned long)(mono_ms() - g_live_disp_ms) > (unsigned long)CPL_AUTO_OK_MS) ao_done(1, 0);
         /* Voice with the picture hidden: the executor worker is idle then, wake it
            (it keeps ticking while voice_needs_tick()). */
-        if (((voice_lib() && g_cp_voice_wanted()) || (prompt_lib() && g_cp_prompt_wanted())) && !auto_busy_control()) hmi_post(JOB_VOICE);
+        if (((voice_lib() && g_cp_voice_wanted()) || (prompt_lib() && g_cp_prompt_wanted()) || hud_needs_tick()) && !auto_busy_control()) hmi_post(JOB_VOICE);   /* and the phone's directions in the HUD */
         if (!g_cp_busy()) break;
     }
     /* also with no request of ours open: Connect asks for the display too (do_connect) */
@@ -4024,6 +4031,474 @@ static void dark_restore() {
         s.slot = 0;
     }
 }
+
+/* ---- the phone's turn arrows on the head-up display (or in the instrument cluster) ---- */
+/* By m-zeb (bmw-cic-mmi pull request 36: the instrument cluster of an F11) and Pedro98XX (bmw-cic-hud-carplay: the
+ * head-up display of an E60, the street, the bar), without the latter's Android Auto and gauge parts. */
+/* hud_arrow.h. Sent through HmiMain's own proxy of the cluster's drawing terminal (CPxyHUD_Terminal, FBlock 0x82, which
+ * HmiMain uses for the HUD's settings): a message is made and addressed as its setters do, then gets our function number.
+ * Operation 6 (start with result), whose sender handle is the area's number: that is how BMW's navigation here sends it
+ * (CicHighEceUsaSecond, SetVisibility at 0x089e70c4) and how the cluster finds the area. HmiMain knows no
+ * such functions: their answers end in its "unknown function" entry (vtable entry 11), which is wrapped only to count
+ * them for the log. BMW's navigation draws from another process into the same areas and goes first: nothing is sent
+ * while HmiMain says its guidance is on (CRG_GuidanceActive), or as long as that is not known.
+ * Only with arrows.on (Settings > Directions in HUD), only in a build whose code was read (fingerprints), only on the HMI
+ * thread. */
+static const HudCode kHudCode1123B[] = {
+    {0x08ce691cUL, 0x3a, 0xf3ddadc0u},    /* the proxy, 0 if there is none */
+    {0x08d1e904UL, 0x2a, 0x8bc69e75u},    /* message: make */
+    {0x08d1a3a8UL, 0xc2, 0xa4112d55u},    /*          address */
+    {0x08d1df84UL, 0x20, 0x86584b49u},    /*          add 16 bits */
+    {0x08d1de34UL, 0x20, 0x16478591u},    /*          add 8 bits */
+    {0x08d1a490UL, 0xa6, 0xe98ef3e2u},    /*          send */
+    {0x0820cac0UL, 0x14, 0xed2848d2u},    /*          end */
+    {0x08d15dccUL, 0xe8, 0xed3900e7u},    /* a message comes in: entry 11 is called with it in r11 */
+    {0x08c103ccUL, 0x3a, 0xc10c1b1eu},    /* the navigation's proxy, as BMW's menus get it; 0 if there is none */
+    {0x08d08108UL, 0x3ac, 0xf7330806u},   /* CSvcPlatformHB: a MOST message to the gateway (vtable entry 18) */
+    {0x08d07060UL, 0x52, 0xd9eec5fau},    /* the gateway's channel: open? */
+    {0x08d070bcUL, 0x90, 0x0e9fcb70u},    /*                        write */
+};
+/* B1107-501-1121A (E60 LCI): the same functions; all but the gateway's are the same bytes. The gateway's was read there. */
+static const HudCode kHudCode1121A[] = {
+    {0x08ce68f8UL, 0x3a, 0xf3ddadc0u},
+    {0x08d1e8e0UL, 0x2a, 0x8bc69e75u},
+    {0x08d1a384UL, 0xc2, 0xa4112d55u},
+    {0x08d1df60UL, 0x20, 0x86584b49u},
+    {0x08d1de10UL, 0x20, 0x16478591u},
+    {0x08d1a46cUL, 0xa6, 0xe98ef3e2u},
+    {0x0820cac0UL, 0x14, 0xed2848d2u},
+    {0x08d15da8UL, 0xe8, 0xed3900e7u},
+    {0x08c103a8UL, 0x3a, 0xc10c1b1eu},
+    {0x08d080e4UL, 0x3ac, 0x3bab59bau},
+    {0x08d0703cUL, 0x52, 0xd9eec5fau},
+    {0x08d07098UL, 0x90, 0x0e9fcb70u},
+};
+/* B1107-501-1123S (F10, F12, F13, F30): from isaacrivas10's F13. The display was driven from outside there with the same
+ * places in BMW's navigation (his hudread.c). */
+static const HudCode kHudCode1123S[] = {
+    {0x08ce7ce4UL, 0x3a, 0xf3ddadc0u},
+    {0x08d1fcccUL, 0x2a, 0x8bc69e75u},
+    {0x08d1b770UL, 0xc2, 0xa4112d55u},
+    {0x08d1f34cUL, 0x20, 0x86584b49u},
+    {0x08d1f1fcUL, 0x20, 0x16478591u},
+    {0x08d1b858UL, 0xa6, 0xe98ef3e2u},
+    {0x0820cc80UL, 0x14, 0xed2848d2u},
+    {0x08d17194UL, 0xe8, 0xed3900e7u},
+    {0x08c11640UL, 0x3a, 0xc10c1b1eu},
+    {0x08d094d0UL, 0x3ac, 0x6d1ef3c3u},
+    {0x08d08428UL, 0x52, 0xd9eec5fau},
+    {0x08d08484UL, 0x90, 0x0e9fcb70u},
+};
+struct HudBuild { const char* name; const HudCode* code; unsigned long unknown; HudNav nav; };   /* unknown: vtable entry 11. A new build: tools/hud_profile.py */
+static const HudBuild kHudBuilds[] = {
+    {"B1107-501-1123B", kHudCode1123B, 0x08d0c960UL, kHudNav1107},
+    {"B1107-501-1121A", kHudCode1121A, 0x08d0c93cUL, kHudNav1107},
+    {"B1107-501-1123S", kHudCode1123S, 0x08d0dd28UL, kHudNav1107},
+};
+static const HudCode* g_hud_code = kHudCode1123B;
+enum { HUD_PROXY_FN = 1736, HUD_NAV_ACTIVE = 5312, HUD_PER_TICK = 14 };
+static volatile int g_hud_ok = 0;                  /* code checked, areas found, switch on */
+static unsigned long g_hud_vptr = 0, g_hud_nav_vptr = 0;
+static HudQueue g_hud_q;
+static int g_hud_shown = 0, g_hud_why = -1, g_hud_logged = 0;
+static unsigned g_hud_buf = 0; static int g_hud_kind = -1, g_hud_deg = 0;
+static char g_hud_dist[8], g_hud_unit[4], g_hud_road[80];
+static unsigned long* g_hud_slot = 0; static unsigned long g_hud_orig = 0;
+static volatile unsigned g_hud_sent = 0, g_hud_good = 0, g_hud_bad = 0;
+static volatile unsigned g_hud_bad_fkt = 0, g_hud_bad_op = 0;
+typedef int (*HudUnknown)(void*, unsigned);
+extern "C" int cpl_hud_answer(void* self, unsigned fkt, const unsigned char* msg) {
+    if (msg && *(const unsigned short*)(msg + 6) == fkt && fkt >= 0x200) {
+        unsigned op = msg[8];
+        if (op == 0x0d || op == 0x0c) g_hud_good = g_hud_good + 1;
+        else { g_hud_bad = g_hud_bad + 1; g_hud_bad_fkt = fkt; g_hud_bad_op = op; }
+        return 1;                                  /* known: HmiMain makes no error of it */
+    }
+    return ((HudUnknown)g_hud_orig)(self, fkt);
+}
+#if defined(__SH4__) || defined(__sh__)
+/* The caller keeps the message in r11 (checked by fingerprint): pass it on as the third argument. */
+extern "C" int cpl_hud_unknown(void*, unsigned);
+__asm__(".text\n\t.align 2\n\t.globl cpl_hud_unknown\n\t.type cpl_hud_unknown,@function\n"
+        "cpl_hud_unknown:\n\tmov.l 1f,r0\n\tbraf r0\n\tmov r11,r6\n\tnop\n"
+        "1:\t.long cpl_hud_answer-cpl_hud_unknown-6\n");
+#else
+extern "C" int cpl_hud_unknown(void* self, unsigned fkt) { return cpl_hud_answer(self, fkt, 0); }
+#endif
+/* Every MOST message of HmiMain comes by here, on its way to the gateway and under the caller's lock. Only our drawing
+ * commands are sent by us, with the area kept (hud_gate_message); all others go on as they were. */
+enum { HUD_GATE_CHANNEL = 2320 };                  /* the channel, in CSvcPlatformHB */
+typedef int (*HudGate)(void*, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const unsigned char*);
+static unsigned long* g_hud_gate_slot = 0; static unsigned long g_hud_gate_orig = 0;
+static volatile unsigned g_hud_kept = 0, g_hud_lost = 0;
+extern "C" int cpl_hud_gate(void* self, unsigned own, unsigned device, unsigned block, unsigned instance, unsigned fkt, unsigned op,
+                            unsigned len, const unsigned char* data) {
+    if (hud_is_drawing(block & 255, fkt & 0xffff, op)) {
+        unsigned char m[HUD_GATE_BYTES];
+        char* channel = (char*)self + HUD_GATE_CHANNEL;
+        unsigned n = hud_gate_message(m, device & 0xffff, block & 255, instance & 255, fkt & 0xffff, op, data, len);
+        int ok = n && ((int (*)(void*))g_hud_code[10].at)(channel) &&
+                 ((int (*)(void*, const void*, unsigned))g_hud_code[11].at)(channel, m, n);
+        if (ok) g_hud_kept = g_hud_kept + 1; else g_hud_lost = g_hud_lost + 1;
+        return ok;
+    }
+    return ((HudGate)g_hud_gate_orig)(self, own, device, block, instance, fkt, op, len, data);
+}
+static void hud_log(int why) {
+    static const char* const t[] = {"drawing", "no guidance from the phone", "BMW's navigation guides: ours steps aside",
+                                    "BMW's guidance state not known yet", "no channel to the cluster", "channel not connected"};
+    if (why == g_hud_why) return;
+    g_hud_why = why;
+    clog("cluster arrows:"); clog(t[why]);
+}
+/* HmiMain's proxy if it can send, else 0. */
+static char* hud_proxy() {
+    char* p = (char*)((void* (*)(int))g_hud_code[0].at)(0);
+    if (!p || *(unsigned long*)p != g_hud_vptr) { hud_log(4); return 0; }
+    char* fn = p + HUD_PROXY_FN;
+    if (*(char**)(fn + 20) != p || *(int*)(p + 88) != 2 || !*(void**)(p + 52)) { hud_log(5); return 0; }
+    return fn;
+}
+static HudAddress g_hud_bmw_at;                    /* BMW's navigation's address of the cluster */
+static int hud_send(char* fn, const HudCmd* c) {
+    unsigned long m[16] = {0};
+    ((void (*)(void*, int))g_hud_code[1].at)(m, -1);
+    int ok = ((int (*)(void*, void*, int))g_hud_code[2].at)(fn, m, 6);
+    unsigned char* h = (unsigned char*)m;
+    if (g_logs && !g_hud_logged) {
+        g_hud_logged = 1;
+        char t[120]; unsigned n = put_str(t, 0, "cluster arrows: channel device="); n = put_hex(t, n, *(unsigned short*)(h + 2));
+        n = put_str(t, n, " block="); n = put_int(t, n, h[4]); n = put_str(t, n, "."); n = put_int(t, n, h[5]);
+        n = put_str(t, n, " addressed="); n = put_int(t, n, ok); t[n] = 0; clog(t);
+    }
+    if (ok && h[4] == 0x82) {
+        if (g_hud_bmw_at.known && h[5] != g_hud_bmw_at.instance) {     /* as BMW's navigation says it */
+            static int told = 0;
+            if (!told) { told = 1; clog_val("cluster arrows: BMW's instance used instead of", h[5]); }
+            h[5] = (unsigned char)g_hud_bmw_at.instance;
+        }
+        *(unsigned short*)(h + 6) = c->fkt;
+        ok = ((int (*)(void*, unsigned))g_hud_code[3].at)(m, (unsigned)c->b[0] << 8 | c->b[1]);      /* the area */
+        for (int i = 2; ok && i < c->len; ++i) ok = ((int (*)(void*, unsigned))g_hud_code[4].at)(m, c->b[i]);
+        if (ok) ok = ((int (*)(void*, void*))g_hud_code[5].at)(fn, m);
+        if (ok) g_hud_sent = g_hud_sent + 1;
+    } else ok = 0;
+    ((void (*)(void*))g_hud_code[6].at)(m);
+    return ok;
+}
+/* BMW's own guidance: 1 on, 0 off, -1 not known. Asked of the navigation BMW's menus use, and of the one the GPS data
+ * comes from if that is another: on in either is on. */
+static int hud_bmw() {
+    static int told = 0;
+    void* nav[2] = {((void* (*)(int))g_hud_code[8].at)(0), g_nav_obj};
+    int state = -1, seen = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (!nav[i] || (i && nav[1] == nav[0])) continue;
+        char* a = (char*)nav[i] + HUD_NAV_ACTIVE;
+        seen |= 1 << (4 * i);
+        if (*(unsigned long*)a != g_hud_nav_vptr) continue;
+        seen |= 2 << (4 * i);
+        if (!((int (*)(void*))iba_a(0x08d1ae64UL))(a)) continue;
+        seen |= 4 << (4 * i);
+        if (*(int*)(a + 124)) return 1;
+        state = 0;
+    }
+    if (g_logs && told != seen + 1) {                      /* per navigation: 1 found, 2 recognised, 4 has a value */
+        told = seen + 1;
+        char b[80]; unsigned n = put_str(b, 0, "cluster arrows: BMW's guidance flag, seen="); n = put_hex(b, n, (unsigned long)seen); b[n] = 0; clog(b);
+    }
+    return state;
+}
+/* At the Connect after an install with CPLSET/arrowtest.on, when the channel is ready and nobody guides: a left arrow with "2" in frame 2 for
+ * 12 s, then a right arrow with "1" in frame 1. Which of them is seen tells which frame this cluster shows. A display with
+ * one frame (E60) shows the right arrow all the time. Only once: the file is then removed. */
+enum { HUD_TEST_MS = 12000 };
+static HudAreas g_hud_own, g_hud_frames[2];        /* the frame for the guidance; both as read */
+static int g_hud_test = 0;                         /* 0 none, 1 to do, 2 on */
+static long g_hud_test_at = 0;
+static long g_hud_first_at = 0;                    /* the first command of this Connect; -1 looked at */
+static int g_hud_bar_sent = -1;                    /* the bar's value on show, -1 hidden */
+static int g_hud_bar_span = 0, g_hud_bar_type = -1; static char g_hud_bar_road[64];     /* the turn it counts down to */
+static void hud_forget() { g_hud_bar_sent = -1; g_hud_bar_span = 0; g_hud_q.n = 0; g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = 1; g_hud_dist[1] = g_hud_unit[1] = 0; g_hud_road[0] = 1; g_hud_road[1] = 0; }
+/* The bar's value for this guidance, -1 none. Another turn: another kind or street, or the distance jumps up. */
+static int hud_bar_now(const struct cpl_guidance* g) {
+    static int last = 0;
+    if (g->type == 11 || g->meters < 0) return -1;
+    if (!g_hud_bar_span || g->type != g_hud_bar_type || g->meters > last + 100 || !str_eq(g->road, g_hud_bar_road)) {
+        g_hud_bar_span = hud_bar_span(g->meters); g_hud_bar_type = g->type; copy_str(g_hud_bar_road, g->road, sizeof g_hud_bar_road);
+    }
+    last = g->meters;
+    return hud_bar_of(g->meters, g_hud_bar_span, g_hud_bar_sent >= 0);
+}
+static int hud_needs_tick() {
+    struct cpl_guidance g;
+    return g_hud_ok && (g_hud_shown || g_hud_q.n || g_hud_test || (cicplay_guidance(&g) && g.active));
+}
+/* The areas' numbers, from the memory of BMW's navigation (another process): only read, once per Connect, on a thread of
+ * its own. 0 not looked yet, 1 looking, 2 done, 3 not there yet: the CIC may still be starting, so it is looked for again
+ * while the phone guides (hud_tick). The object's place is kept for the next Connect. */
+static volatile int g_hud_look = 0, g_hud_look_tries = 0;
+static volatile long g_hud_look_at = 0;
+enum { HUD_LOOK_AGAIN_MS = 20000, HUD_LOOK_TRIES = 20 };
+static int g_hud_nav_pid = 0; static unsigned long g_hud_nav_at = 0;
+static int hud_peek(int fd, unsigned long at, void* to, unsigned n) {
+    return lseek(fd, (long)at, 0) == (long)at ? read(fd, to, n) : -1;
+}
+static int hud_open_as(int pid) {
+    char p[32]; unsigned n = put_str(p, 0, "/proc/"); n = put_int(p, n, pid); n = put_str(p, n, "/as"); p[n] = 0;
+    return open(p, 0 /* O_RDONLY */);
+}
+/* The state BMW's navigation keeps of the cluster (what is on show, the display's role): from +2812 on. Its error counters
+ * (+2978...: create, show, switch, text, polygon, bar, add to frame; +2977 how often it set everything up again after more
+ * than four of a kind) tell whether the cluster refused something. */
+static void hud_state_log(const char* when, const unsigned char* o) {
+    {
+        static const char* const k[8] = {" set up again=", " create=", " show=", " switch=", " text=", " polygon=", " bar=", " add="};
+        char t[200]; unsigned n = put_str(t, 0, "cluster arrows: errors BMW counted "); n = put_str(t, n, when); n = put_str(t, n, ":");
+        for (int i = 0; i < 8; ++i) { n = put_str(t, n, k[i]); n = put_int(t, n, o[2977 + i]); }
+        t[n] = 0; clog(t);
+    }
+    for (int at = 2812; at < HUDR_BYTES; at += 96) {
+        char t[400]; unsigned n = put_str(t, 0, "cluster arrows: BMW's state "); n = put_str(t, n, when); n = put_str(t, n, " +"); n = put_int(t, n, at); t[n++] = ':';
+        int any = 0;
+        for (int k = at; k < at + 96 && k + 4 <= HUDR_BYTES; k += 4) { unsigned v = hud_word(o + k); t[n++] = ' '; if (v < 100000) n = put_int(t, n, (int)v); else n = put_hex(t, n, v); any |= v != 0; }
+        t[n] = 0; if (any) clog(t);
+    }
+}
+static void* hud_look_thread(void*) {
+    static unsigned char block[16384], o[HUDR_BYTES];
+    static const unsigned char code[8] = {0x86, 0x2f, 0x53, 0x68, 0x96, 0x2f, 0x63, 0x69};   /* at g_hud_nav->code: this program, this build */
+    int fd = -1, found = 0; long t0 = mono_ms(); unsigned long read_kb = 0;
+    if (g_hud_nav_pid) {
+        fd = hud_open_as(g_hud_nav_pid);
+        found = fd >= 0 && g_hud_nav_at && hud_peek(fd, g_hud_nav_at, o, sizeof o) == (int)sizeof o && hud_is_renderer(o);
+        if (!found) { if (fd >= 0) close(fd); fd = -1; g_hud_nav_pid = 0; g_hud_nav_at = 0; }
+    }
+    for (int pid = 2; fd < 0 && pid < 128; ++pid) {
+        unsigned char c[8];
+        int f = hud_open_as(pid);
+        if (f < 0) continue;
+        int same = hud_peek(f, g_hud_nav->code, c, 8) == 8;
+        for (int i = 0; i < 8; ++i) same &= c[i] == code[i];
+        if (same) { fd = f; g_hud_nav_pid = pid; } else close(f);
+    }
+    for (unsigned long at = 0x0a000000UL; fd >= 0 && !found && at < 0x14000000UL;) {
+        int n = hud_peek(fd, at, block, sizeof block);
+        if (n < 4) { at += 4096; continue; }                   /* nothing there */
+        for (int i = 0; i + 4 <= n && !found; i += 4)
+            if (hud_word(block + i) == g_hud_nav->vptr && hud_peek(fd, at + i, o, sizeof o) == (int)sizeof o && hud_is_renderer(o)) {
+                found = 1; g_hud_nav_at = at + i;
+            }
+        at += n & ~3; read_kb += n >> 10;
+        if (!(read_kb & 255)) { struct timespec ts = {0, 5000000}; nanosleep(&ts, 0); }
+    }
+    int frame = found ? hud_frame_of(o) : 1, own = 0;
+    for (int i = 0; found && i < 2; ++i) {
+        g_hud_frames[i] = g_hud_at; g_hud_frames[i].area = 0;
+        if (hud_areas_from(o, i + 1, &g_hud_frames[i]) && i + 1 == frame) own = 1;
+    }
+    if (found && !own && frame == 2 && g_hud_frames[0].area) { frame = 1; own = 1; }
+    if (own) g_hud_at = g_hud_frames[frame - 1];
+    else if (++g_hud_look_tries >= HUD_LOOK_TRIES) { g_hud_ok = 0; clog("cluster arrows: off, the cluster's areas were not found in BMW's navigation"); }
+    else if (g_hud_look_tries == 1) clog("cluster arrows: the cluster's areas are not there yet, looked for again");
+    unsigned char mid[8] = {0}, size[8] = {0};
+    int middle = fd >= 0 && hud_peek(fd, g_hud_nav->middle, mid, 8) == 8 && hud_middle_from(mid, &g_hud_at);
+    if (fd >= 0 && hud_peek(fd, g_hud_nav->size, size, 8) == 8 && middle && own &&
+        (o[HUDR_KIND] == 2 || (hud_word(size) == 126 && hud_word(size + 4) == 126))) hud_square_from(size, &g_hud_at);   /* E60's head-up display: kind 1 */
+    for (int i = 0; i < 2; ++i) { g_hud_frames[i].cx = g_hud_at.cx; g_hud_frames[i].cy = g_hud_at.cy; g_hud_frames[i].half = g_hud_at.half; }
+    g_hud_own = g_hud_at;
+    HudAddress bmw = {0, 0, 0, 0};
+    {
+        unsigned char b[HUDT_BYTES]; unsigned long to = found ? hud_word(o + HUDR_DEVICE) : 0;
+        if (to && hud_peek(fd, to + HUDT_VISIBLE, b, HUDT_BYTES) == HUDT_BYTES && (to = hud_connection_of(b)) != 0 &&
+            hud_peek(fd, to, b, HUDC_BYTES) == HUDC_BYTES) hud_address_from(b, &bmw);
+    }
+    g_hud_bmw_at = bmw;
+    if (g_logs) {
+        char t[160]; unsigned n = put_str(t, 0, "cluster arrows: BMW's address known="); n = put_int(t, n, bmw.known);
+        n = put_str(t, n, " device="); n = put_hex(t, n, bmw.device); n = put_str(t, n, " block="); n = put_int(t, n, (int)bmw.block);
+        n = put_str(t, n, "."); n = put_int(t, n, (int)bmw.instance); t[n] = 0; clog(t);
+    }
+    if (g_logs && found && own) hud_state_log("at Connect", o);
+    if (g_logs && (own || g_hud_look_tries <= 1 || !g_hud_ok)) {
+        char t[240]; unsigned n = put_str(t, 0, "cluster arrows: BMW's navigation pid="); n = put_int(t, n, g_hud_nav_pid);
+        n = put_str(t, n, " object="); n = put_hex(t, n, g_hud_nav_at); n = put_str(t, n, " ms="); n = put_int(t, n, (int)(mono_ms() - t0));
+        n = put_str(t, n, " KB="); n = put_int(t, n, (int)read_kb); t[n] = 0; clog(t);
+        if (found) {
+            n = put_str(t, 0, "cluster arrows: BMW's areas kind="); n = put_int(t, n, o[HUDR_KIND]);
+            n = put_str(t, n, " connected="); n = put_int(t, n, (int)hud_word(o + 2848)); n = put_str(t, n, " areas=");
+            for (int k = HUDR_FRAME; k <= 3092 && n < 220; k += 4) { n = put_int(t, n, (int)hud_word(o + k)); t[n++] = ' '; }
+            t[n] = 0; clog(t);
+        }
+        n = put_str(t, 0, own ? "cluster arrows: areas from this cluster:" : "cluster arrows: areas not read:");
+        n = put_str(t, n, " frame="); n = put_int(t, n, HUD_AREA); n = put_str(t, n, " arrow="); n = put_int(t, n, HUD_BUF_A);
+        n = put_str(t, n, "/"); n = put_int(t, n, HUD_BUF_B); n = put_str(t, n, " distance="); n = put_int(t, n, HUD_DIST);
+        n = put_str(t, n, " unit="); n = put_int(t, n, HUD_UNIT); n = put_str(t, n, " instead of frame="); n = put_int(t, n, g_hud_at.other); n = put_str(t, n, " colour="); n = put_int(t, n, g_hud_at.colour); n = put_str(t, n, " bar="); n = put_int(t, n, g_hud_at.bar); t[n] = 0; clog(t);
+        n = put_str(t, 0, middle ? "cluster arrows: drawn around " : "cluster arrows: drawn, not read, around "); n = put_int(t, n, g_hud_at.cx);
+        n = put_str(t, n, ","); n = put_int(t, n, g_hud_at.cy); n = put_str(t, n, " display="); n = put_int(t, n, (int)hud_word(size));
+        n = put_str(t, n, "x"); n = put_int(t, n, (int)hud_word(size + 4)); t[n] = 0; clog(t);
+    }
+    if (fd >= 0) close(fd);
+    g_hud_look_at = mono_ms();
+    g_hud_look = own ? 2 : 3;
+    return 0;
+}
+/* 5 s after the first commands of a Connect, and after the self-test: did BMW's navigation see answers to our commands
+ * (its error counters)? */
+static void* hud_after_thread(void*) {
+    static unsigned char o[HUDR_BYTES];
+    int fd = g_hud_nav_pid && g_hud_nav_at ? hud_open_as(g_hud_nav_pid) : -1;
+    if (fd < 0) return 0;
+    if (hud_peek(fd, g_hud_nav_at, o, sizeof o) == (int)sizeof o && hud_is_renderer(o)) hud_state_log("after ours", o);
+    close(fd);
+    return 0;
+}
+/* HMI thread, every tick. */
+static void hud_tick(long now) {
+    if (g_hud_ok && g_hud_look == 3 && now - g_hud_look_at >= HUD_LOOK_AGAIN_MS) {
+        g_hud_look = 1;
+        if (spawn(&hud_look_thread) != 0) { g_hud_look_at = now; g_hud_look = 3; }
+    }
+    if (!g_hud_ok || g_hud_look != 2) return;
+    struct cpl_guidance g;
+    int want = cicplay_guidance(&g) && g.active && g_cp_busy && g_cp_busy(), deg = 0;
+    int kind = want ? hud_kind(g.type, g.has_angle, g.angle, g.left_hand, &deg) : HUD_NOTHING;
+    if (kind == HUD_NOTHING) want = 0;
+    const HudAreas* use = &g_hud_own;
+    if (want) g_hud_test = 0;                              /* the phone's guidance goes first */
+    if (g_hud_test == 1 && g_cp_busy && g_cp_busy() && !hud_bmw() && hud_proxy()) { g_hud_test = 2; g_hud_test_at = now; clog("cluster arrows: test starts"); }
+    if (g_hud_test == 1 && now - g_hud_test_at > 60000) { g_hud_test = 0; clog("cluster arrows: no test, the channel was not free for a minute"); }
+    if (g_hud_test == 2) {
+        int frame = now - g_hud_test_at < HUD_TEST_MS ? (g_hud_frames[1].area ? 2 : 1) : now - g_hud_test_at < 2 * HUD_TEST_MS ? 1 : 0;
+        if (!frame) {
+            g_hud_test = 0; clog("cluster arrows: test over");
+            unlink(CPL_ARROWTEST_ON);                      /* seen once: not again at each Connect */
+            if (g_hud_look == 2 && spawn(&hud_after_thread) != 0) clog("cluster arrows: state not read again");
+        } else if (g_hud_frames[frame - 1].area) {
+            use = &g_hud_frames[frame - 1];
+            want = 1; kind = HUD_TURN; deg = frame == 2 ? -90 : 90; g.type = 0; g.unit = 1;
+            g.distance[0] = (char)('0' + frame); g.distance[1] = 0; copy_str(g.road, "CarPlay Test", sizeof g.road);
+        }
+    }
+    if (g_hud_at.area != use->area) {                      /* another frame: the one on show goes first */
+        if (g_hud_shown) want = 0;
+        else if (!g_hud_q.n) { g_hud_at = *use; if (g_logs) clog_val("cluster arrows: now in frame area", g_hud_at.area); }
+    }
+    if (!want && !g_hud_shown && !g_hud_q.n) { hud_log(1); return; }
+    static int checked = 0;
+    if (g_logs && !checked) {                              /* once: the channel's state, whatever BMW's guidance says */
+        checked = 1;
+        char* p = (char*)((void* (*)(int))g_hud_code[0].at)(0);
+        char b[120]; unsigned n = put_str(b, 0, "cluster arrows: channel found="); n = put_int(b, n, p != 0);
+        if (p) {
+            int known = *(unsigned long*)p == g_hud_vptr;
+            n = put_str(b, n, " recognised="); n = put_int(b, n, known);
+            if (known) { n = put_str(b, n, " state="); n = put_int(b, n, *(int*)(p + 88)); n = put_str(b, n, " (2 connected) link="); n = put_int(b, n, *(void**)(p + 52) != 0); }
+        }
+        b[n] = 0; clog(b);
+    }
+    int bmw = hud_bmw();
+    if (bmw) {                                             /* what is there is BMW's now, but it does not know of our bar */
+        hud_log(bmw > 0 ? 2 : 3);
+        if (g_hud_bar_sent >= 0) {
+            static HudQueue off; off.at = off.n = 0; hud_show(&off, g_hud_at.bar, 0);
+            char* to = hud_proxy();
+            if (to) hud_send(to, &off.c[0]);
+        }
+        hud_forget(); return;
+    }
+    char* fn = hud_proxy();
+    if (!fn) { hud_forget(); return; }
+    if (!g_hud_q.n) {                                      /* the last change is out */
+        if (want) {
+            hud_log(0);
+            if (!g_hud_shown) { hud_begin(&g_hud_q); g_hud_shown = 1; g_hud_buf = HUD_BUF_B; }
+            if (kind != g_hud_kind || deg != g_hud_deg) {
+                HudPicture d; hud_draw(&d, kind, deg);
+                g_hud_buf = hud_picture(&g_hud_q, g_hud_buf, &d); g_hud_kind = kind; g_hud_deg = deg;
+                if (g_logs) { clog_val("cluster arrows: maneuver kind of the phone", g.type); clog_val("  its angle (999: none)", g.has_angle ? g.angle : 999); clog_val("  picture", kind); clog_val("  drawn at degrees", deg); }
+            }
+            char s[8]; hud_distance(s, g.distance);
+            if (g.type == 11) s[0] = 0;                    /* "start": the phone gives 0 or a few yards to the road, no turn to count down to */
+            const char* u = s[0] ? hud_unit(g.unit) : "";
+            char road[80]; hud_road_text(road, g.type, g.road);
+            if (HUD_ROAD && !str_eq(road, g_hud_road)) { hud_road(&g_hud_q, HUD_ROAD, road); copy_str(g_hud_road, road, sizeof g_hud_road); }
+            if (!str_eq(s, g_hud_dist) || !str_eq(u, g_hud_unit)) {        /* both: a new distance takes the unit off the display */
+                if (HUD_UNIT) { hud_text(&g_hud_q, HUD_DIST, s); hud_text(&g_hud_q, HUD_UNIT, u); }
+                else {                                     /* no area for the unit: behind the number */
+                    char b[16]; unsigned n = put_str(b, 0, s);
+                    if (s[0]) { b[n++] = ' '; n = put_str(b, n, u); }
+                    b[n] = 0; hud_text(&g_hud_q, HUD_DIST, b);
+                }
+                if (HUD_UNIT) hud_show(&g_hud_q, HUD_UNIT, 1);             /* as BMW's setDistance (0x089cbb18) */
+                copy_str(g_hud_dist, s, sizeof g_hud_dist); copy_str(g_hud_unit, u, sizeof g_hud_unit);
+                static int texts = 0;
+                if (g_logs && texts < 100) { ++texts; char t[80]; unsigned n = put_str(t, 0, "cluster arrows: distance \""); n = put_str(t, n, s); n = put_str(t, n, "\" \""); n = put_str(t, n, u); n = put_str(t, n, "\""); t[n] = 0; clog(t); }
+            }
+            if (g_hud_at.bar) {
+                int v = g_hud_test == 2 ? -1 : hud_bar_now(&g);
+                int step = v - g_hud_bar_sent;
+                if (v < 0 ? g_hud_bar_sent >= 0 : g_hud_bar_sent < 0 || step >= 3 || step <= -3 || (!v && g_hud_bar_sent)) {
+                    if (v >= 0) hud_bar_value(&g_hud_q, g_hud_at.bar, v);
+                    if ((v < 0) != (g_hud_bar_sent < 0)) { hud_show(&g_hud_q, g_hud_at.bar, v >= 0); if (g_logs) clog_val("cluster arrows: countdown bar, metres for all of it (0: hidden)", v >= 0 ? g_hud_bar_span : 0); }
+                    g_hud_bar_sent = v < 0 ? -1 : v;
+                }
+            }
+        } else {
+            if (g_hud_bar_sent >= 0) { hud_show(&g_hud_q, g_hud_at.bar, 0); g_hud_bar_sent = -1; }
+            g_hud_bar_span = 0;
+            hud_end(&g_hud_q);
+            g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = 1; g_hud_dist[1] = g_hud_unit[1] = 0; g_hud_road[0] = 1; g_hud_road[1] = 0;
+            hud_log(1);
+        }
+    }
+    for (int i = 0; i < HUD_PER_TICK && g_hud_q.n; ++i) {
+        if (!hud_send(fn, &g_hud_q.c[g_hud_q.at])) { clog_val("cluster arrows: not sent, function", g_hud_q.c[g_hud_q.at].fkt); hud_forget(); g_hud_ok = 0; return; }
+        g_hud_q.at = (g_hud_q.at + 1) % HUD_MAX_CMD; --g_hud_q.n;
+        if (!g_hud_first_at) g_hud_first_at = now ? now : 1;
+    }
+    if (g_logs && g_hud_first_at > 0 && now - g_hud_first_at >= 5000) { g_hud_first_at = -1; if (spawn(&hud_after_thread) != 0) clog("cluster arrows: state not read"); }
+    static unsigned told = 0, lines = 0; static long told_at = 0;      /* also when the cluster does not answer */
+    if (g_logs && !g_hud_q.n && lines < 60 && now - told_at >= 2000 && g_hud_sent + g_hud_good + g_hud_bad != told) {
+        told = g_hud_sent + g_hud_good + g_hud_bad; told_at = now; ++lines;
+        char t[160]; unsigned n = put_str(t, 0, "cluster arrows: sent "); n = put_int(t, n, (int)g_hud_sent);
+        n = put_str(t, n, " accepted "); n = put_int(t, n, (int)g_hud_good); n = put_str(t, n, " refused "); n = put_int(t, n, (int)g_hud_bad);
+        n = put_str(t, n, " area kept "); n = put_int(t, n, (int)g_hud_kept); n = put_str(t, n, " lost "); n = put_int(t, n, (int)g_hud_lost);
+        if (g_hud_bad) { n = put_str(t, n, " last function "); n = put_hex(t, n, g_hud_bad_fkt); n = put_str(t, n, " op "); n = put_int(t, n, (int)g_hud_bad_op); }
+        t[n] = 0; clog(t);
+    }
+}
+static void hud_install(void* self) {
+    g_hud_why = -1;
+    if (!self || !file_exists(CPL_ARROWS_ON)) { g_hud_ok = 0; clog("cluster arrows: off (no arrows.on)"); return; }
+    /* No version name is asked for: the code itself is compared. HmiMain's code is between _btext and _fini, so nothing
+     * outside of this program is read in a build where it is elsewhere. */
+    unsigned long* vt = (unsigned long*)dlsym(self, "_ZTV16CPxyHUD_Terminal");
+    unsigned long* nt = (unsigned long*)dlsym(self, "_ZTVN14CPxyNavigation18CRG_GuidanceActiveE");
+    unsigned long* gt = (unsigned long*)dlsym(self, "_ZTV14CSvcPlatformHB");
+    unsigned long lo = (unsigned long)dlsym(self, "_btext"), hi = (unsigned long)dlsym(self, "_fini");
+    int ok = 0;
+    for (unsigned b = 0; !ok && b < IBA_N(kHudBuilds); ++b) {
+        const HudCode* c = kHudBuilds[b].code;
+        ok = vt && nt && gt && lo && hi > lo && (g_hud_slot || vt[11] == kHudBuilds[b].unknown) && (g_hud_gate_slot || gt[18] == c[9].at);
+        for (unsigned i = 0; ok && i < IBA_N(kHudCode1123B); ++i)
+            ok = hud_code_in(c[i].at, c[i].bytes, lo, hi) && hud_fnv((const unsigned char*)c[i].at, c[i].bytes) == c[i].fnv;
+        if (ok) { g_hud_code = c; g_hud_nav = &kHudBuilds[b].nav; clog("cluster arrows: code of"); clog(kHudBuilds[b].name); }
+    }
+    ok = ok && hud_code_in(iba_a(0x08d1ae64UL), 4, lo, hi);
+    if (ok && !g_hud_slot) { g_hud_orig = vt[11]; g_hud_slot = vt + 11; *g_hud_slot = (unsigned long)&cpl_hud_unknown; }
+    if (ok && !g_hud_gate_slot) { g_hud_gate_orig = gt[18]; g_hud_gate_slot = gt + 18; *g_hud_gate_slot = (unsigned long)&cpl_hud_gate; }
+    if (ok) { g_hud_vptr = (unsigned long)(vt + 2); g_hud_nav_vptr = (unsigned long)(nt + 2); }
+    g_hud_ok = ok; g_hud_logged = 0; g_hud_first_at = 0; g_hud_look_tries = 0;
+    clog_val("cluster arrows ready", ok);
+    g_hud_test = ok && file_exists(CPL_ARROWTEST_ON);
+    g_hud_test_at = mono_ms();
+    if (g_hud_own.area) g_hud_at = g_hud_own; else g_hud_own = g_hud_at;
+    if (ok && g_hud_look != 1) { g_hud_look = 1; if (spawn(&hud_look_thread) != 0) g_hud_look = 2; }
+}
+/* Session end: the phone's guidance is over (cicplay), one more tick takes the arrow away. The wrapped entry stays: answers
+ * may still come, and it only counts. */
+static void hud_restore() { if (g_hud_shown || g_hud_q.n) hmi_post(JOB_VOICE); }
 
 /* ---- steering-wheel single-button hooks (CPTTButton1 + CTelephoneButton) ----
  * Both proxies share the same SH4 handler layout (ptt_scan.h, no build table):
@@ -5198,6 +5673,7 @@ static int pos_hook(void* self, void* msg) {
     return rc;
 }
 static int gps_hook(void* self, void* msg) {
+    if (self) g_nav_obj = (char*)self - 0x1b28;
     const GpsRawBuild* b = g_gps_b;
     int rc = ((MsgHandler)b->handler)(self, msg);
     if (rc == 1 && self && msg && *((const unsigned char*)msg + 8) == 0x0c) {
@@ -5624,6 +6100,7 @@ static void keys_install() {
     }
     roller_install(self);
     dark_install(self);
+    hud_install(self);
     tuiv_install(self);
     gps_install(self);
 }
@@ -5642,6 +6119,7 @@ static void keys_restore() {
         if (g_key_btn[k].swallowed || g_key_btn[k].held_btn_p1) mfl_btn_release_held(&g_key_btn[k], "skip key", "session end");
     roller_restore();
     dark_restore();
+    hud_restore();
     ptt_restore();
     tel_restore();
     tui_key_restore();
@@ -6156,19 +6634,19 @@ static int ao_set(int on) {
     clog("Auto-open off");
     return 1;
 }
-/* ---------------- Settings button and its page (CPPlugin.xml 520..528, 550..567, 600..608) ---------------- */
+/* ---------------- Settings button and its page (CPPlugin.xml 520..529, 550..568, 600..609) ---------------- */
 /* Main page: Settings (action 520) opens page 600 with its actionEvent (triggerEvent, as page 410 is): Logging (521)
  * Auto-open (522) and CIC messages (526, popups.on), one press on or off, Dark mode (525, "Dark mode: <choice>"), which opens the "Dark mode" page,
- * Picture (527, "Picture: 960x360"), each press the next size, Deblocking (528), and a note that is only there when a
+ * Picture (527, "Picture: 960x360"), each press the next size, Deblocking (528), Directions in HUD (529, arrows.on), and a note that is only there when a
  * change could not be saved or waits for the next Connect. The rows switched by a press are
  * BMW's checkboxes: model is a raBoolModel, the tick, textModel the text. HmiMain does not move the tick on a press, it
  * only shows the model, so the tick is what this code last sent: how the setting really is. The page's title is its
  * hmiState's textModel; its text= is the English one. Runs on the HMI thread (CPPlugin.so's onSetting). */
 enum {
-    SET_ACTIONS = 7,                                                           /* 520..522, then 525..528 (CPPlugin.so's 3..6) */
+    SET_ACTIONS = 8,                                                           /* 520..522, then 525..529 (CPPlugin.so's 3..7) */
     SET_M_TITLE = 550, SET_M_LOGS = 551, SET_M_AUTO = 552, SET_M_NOTE = 553, SET_M_DARK = 554,   /* texts */
-    SET_M_POPUPS = 555, SET_M_PICTURE = 556, SET_M_DEBLOCK = 557,
-    SET_T_LOGS = 560, SET_T_AUTO = 561, SET_T_POPUPS = 566, SET_T_DEBLOCK = 567,   /* ticks */
+    SET_M_POPUPS = 555, SET_M_PICTURE = 556, SET_M_DEBLOCK = 557, SET_M_HUD = 558,
+    SET_T_LOGS = 560, SET_T_AUTO = 561, SET_T_POPUPS = 566, SET_T_DEBLOCK = 567, SET_T_HUD = 568,   /* ticks */
     SET_EV_PAGE = 524                                                          /* actionEvent 524 -> hmiAction 523 -> page 600 */
 };
 static volatile int g_set_auto = 0;      /* auto-open's tick */
@@ -6203,6 +6681,15 @@ static int deblock_toggle() {
     if (off) touch(CPL_NODEBLOCK_ON, 1); else unlink(CPL_NODEBLOCK_ON);
     if (file_exists(CPL_NODEBLOCK_ON) != off) return 0;
     clog(off ? "settings: deblocking off from the next Connect" : "settings: deblocking on from the next Connect");
+    return 1;
+}
+
+/* Directions in HUD's row: CPL_ARROWS_ON, read at the next Connect (hud_install). */
+static int hud_toggle() {
+    int on = !file_exists(CPL_ARROWS_ON);
+    if (on) touch(CPL_ARROWS_ON, 1); else unlink(CPL_ARROWS_ON);
+    if (file_exists(CPL_ARROWS_ON) != on) return 0;
+    clog(on ? "settings: directions in HUD on from the next Connect" : "settings: directions in HUD off from the next Connect");
     return 1;
 }
 
@@ -6245,6 +6732,9 @@ static void set_send(void* app) {
     n = set_tick(app, SET_T_DEBLOCK, !file_exists(CPL_NODEBLOCK_ON), b, sizeof b);
     b[cpl_set_put(b, n, sizeof b, CPL_S_DEBLOCK, g_lang)] = 0;
     ui(app, SET_M_DEBLOCK, b);
+    n = set_tick(app, SET_T_HUD, file_exists(CPL_ARROWS_ON), b, sizeof b);
+    b[cpl_set_put(b, n, sizeof b, CPL_S_HUD, g_lang)] = 0;
+    ui(app, SET_M_HUD, b);
     b[g_set_failed ? cpl_set_put(b, 0, sizeof b, CPL_S_NOT_SAVED, g_lang) :
       g_set_next ? cpl_set_put(b, 0, sizeof b, CPL_S_NEXT, g_lang) : put_cap(b, 0, sizeof b, " ")] = 0;
     ui(app, SET_M_NOTE, b);
@@ -6303,7 +6793,7 @@ static int popups_set(int on) {
     clog(on ? "CIC messages over CarPlay on" : "CIC messages over CarPlay off");
     return 1;
 }
-/* CPPlugin.so's onSetting: i 0..2 = action - 520, 3..6 = action 525..528. Returns 1 when CPPlugin.so is to switch logging (its
+/* CPPlugin.so's onSetting: i 0..2 = action - 520, 3..7 = action 525..529. Returns 1 when CPPlugin.so is to switch logging (its
  * file and flag). */
 static int set_action(void* app, int i) {
     if (i == 0) {
@@ -6315,9 +6805,9 @@ static int set_action(void* app, int i) {
         return 0;
     }
     if (!g_set_shown) return 0;   /* a row of a page CPPlugin's 520 never filled in */
-    if (i == 5 || i == 6) {       /* Picture, Deblocking */
-        int ok = i == 5 ? picture_step() : deblock_toggle();
-        if (!ok) clog(i == 5 ? "settings: picture.txt NOT written" : "settings: nodeblock.on NOT changed");
+    if (i >= 5) {                 /* Picture, Deblocking, Directions in HUD */
+        int ok = i == 5 ? picture_step() : i == 6 ? deblock_toggle() : hud_toggle();
+        if (!ok) clog(i == 5 ? "settings: picture.txt NOT written" : i == 6 ? "settings: nodeblock.on NOT changed" : "settings: arrows.on NOT changed");
         g_set_failed = !ok; g_set_next = ok;
         set_show(app);            /* what the files say now */
         return 0;
@@ -6673,6 +7163,7 @@ extern "C" void cicplay_hmi_lang(int cic_lang) {
     int lang = cpl_lang_from_cic(cic_lang);
     if (lang == g_lang) return;
     g_lang = lang;
+    g_hud_lang = lang;
     clog_val("texts: page language (0 en, 1 de, 2 fr, 3 it, 4 es, 5 nl, 6 pt, 7 pl, 8 ru, 9 zh)", lang);
     void* app = g_app;
     if (!app) return;
@@ -6687,7 +7178,7 @@ extern "C" void cicplay_hmi_status(void* app, const char* en) {
     else status_remember(en);
 }
 
-/* The Settings button and its rows (CPPlugin.so's onSetting, HMI thread): i = action id - 520, 3..6 for 525..528. Returns 1 when
+/* The Settings button and its rows (CPPlugin.so's onSetting, HMI thread): i = action id - 520, 3..7 for 525..529. Returns 1 when
  * CPPlugin.so is to switch logging on or off itself (it owns logs.on and its own flag). */
 extern "C" int cicplay_hmi_settings(void* app, int i) {
     return app && i >= 0 && i < SET_ACTIONS ? set_action(app, i) : 0;

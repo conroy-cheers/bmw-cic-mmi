@@ -440,4 +440,18 @@ struct cpl_location {
   unsigned char minute;
   unsigned char second;
 };
+/* Exists = the turns of the phone's route on the head-up display (or in the instrument cluster): Settings > Directions
+ * in HUD, or CPLSET/arrows.on on the stick. Read at each Connect. */
+#define CPL_ARROWS_ON CPL_DIR "/arrows.on"
+#define CPL_ARROWTEST_ON CPL_DIR "/arrowtest.on" /* a test arrow without a route at the next Connect; removed after it */
+
+/* The phone's route guidance (iAP2 0x5201 / 0x5202), cicplay_guidance(). type: the maneuver's kind as the phone numbers
+ * it; angle: the way out, clockwise from straight on; unit: 0 km, 1 mi, 2 m, 3 yd, 4 ft. */
+struct cpl_guidance {
+    int active, type, has_angle, angle, left_hand, unit;
+    int meters;                 /* to the maneuver, -1 not known */
+    char distance[12];
+    char road[64];              /* the street the maneuver leads to (0x5202 parameter 4), UTF-8; may be empty */
+};
+
 #endif

@@ -135,8 +135,8 @@ enum {
     MODEL_GAP = 386,         /* the blank line between the buttons and the status */
     MODEL_BTN_FIRST = 440,   /* 440..442: button labels, in CPL_W_BTN_* order */
     ACTION_SET_FIRST = 520, ACTION_SET_ROWS = 3,   /* 520..522: Settings and its rows (cicplay_hmi_settings 0..2) */
-    ACTION_SET_MORE = 525, ACTION_SET_COUNT = 7,   /* 525 Dark mode, 526 CIC messages, 527 Picture, 528 Deblocking:
-                                                      cicplay_hmi_settings 3..6 */
+    ACTION_SET_MORE = 525, ACTION_SET_COUNT = 8,   /* 525 Dark mode, 526 CIC messages, 527 Picture, 528 Deblocking,
+                                                      529 Directions in HUD: cicplay_hmi_settings 3..7 */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
     CP_SCREEN = 410, CP_KEYS = 411,
     CP_EVENT_VISIBLE = 11, CP_PARAM_VISIBLE = 23,

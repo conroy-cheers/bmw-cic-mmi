@@ -157,7 +157,7 @@ picture. `plugin.log` says `smaller picture:` at Connect and `enlarging` with th
 ## Settings on the CIC (Settings button)
 
 The CarPlay page has four buttons, Connect, Disconnect, Phones and **Settings**, then a blank line and the status line
-("Waiting" while there is nothing else to say). Settings opens a page with four rows, each with BMW's own checkbox, and
+("Waiting" while there is nothing else to say). Settings opens a page with five rows, each with BMW's own checkbox, and
 the **Dark mode** (see [Dark mode](#dark-mode)) and **Picture** (above; each push is the next size) rows: pushing a checkbox row switches it on or off, and the page stays
 open. Back goes to the CarPlay page:
 
@@ -167,6 +167,7 @@ open. Back goes to the CarPlay page:
 | Auto-open | `autostart.off` (off) | at once |
 | CIC messages | `popups.on` (on) | the next time CarPlay is shown (see [below](#cic-messages-over-carplay)) |
 | Deblocking | `nodeblock.on` (off) | from the next Connect |
+| Directions in HUD | `arrows.on` (on) | from the next Connect (see [below](#directions-on-the-head-up-display-settings--directions-in-hud-cplsetarrowson)) |
 | Picture | `picture.txt` | from the next Connect |
 
 The tick is how the setting really is: if its file cannot be written or removed, the setting and its tick stay as they
@@ -190,6 +191,27 @@ fills the whole screen. Off by default.
 
 To turn it on, tick **CIC messages** in CarPlay's [Settings](#settings-on-the-cic-settings-button), or put an empty file
 `popups.on` in `CPLSET/` on the stick before installing.
+
+## Directions on the head-up display (**Settings > Directions in HUD**, `CPLSET/arrows.on`)
+
+Experimental, off by default, **not yet tried in a car in this build**. The car's head-up display shows the next turn of
+the phone's route where BMW's own navigation shows its own: an arrow, the distance, the street the turn leads to and,
+near the turn, BMW's bar that counts it down. The phone sends the route as iAP2 route guidance; nothing is read from the
+picture. Apple Maps and Google Maps send it, Waze does not. Street names are not written to the logs.
+
+- It needs the factory head-up display and BMW's navigation, which makes the areas that are drawn into. BMW's navigation
+  goes first: while its own guidance is on, nothing of the phone's is drawn.
+- It checks the car at each Connect and stays off if a check fails: HmiMain must have the same code as `B1107-501-1121A`
+  (E60), `1123B` or `1123S`, and BMW's navigation program must be the build this was read from.
+- `arrows.on` in `CPLSET/` on the stick switches it on at the install; without one the car keeps what it has.
+- Test without a route: with `CPLSET/arrowtest.on` on the stick a right arrow with "1" and "CarPlay Test" shows for 24
+  seconds after the next Connect, once (Directions in HUD must be on, BMW's route guidance off).
+- `plugin.log` says what was found: `cluster arrows ready`, `cluster arrows: areas from this cluster`, `cluster arrows:
+  off, ...`.
+
+By m-zeb (pull request 36, the instrument cluster of an F11), Pedro98XX
+([bmw-cic-hud-carplay](https://github.com/Pedro98XX/bmw-cic-hud-carplay), GPL-3.0: the E60's head-up display, the
+street) and FullBashes (the bar).
 
 ## Languages
 

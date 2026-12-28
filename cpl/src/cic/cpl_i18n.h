@@ -187,21 +187,21 @@ static const struct cpl_tr kCplTr[] = {
  * language (en de fr it es nl pt pl ru zh-Hans), CPL_S_WORDS words on each, in CPL_S_* order, separated by '|'. */
 enum {
     CPL_S_LOGS, CPL_S_AUTO, CPL_S_POPUPS, CPL_S_NOT_SAVED, CPL_S_CRASH, CPL_S_NO_HMI, CPL_S_NO_USB, CPL_S_PAUSE,
-    CPL_S_PICTURE, CPL_S_DEBLOCK, CPL_S_NEXT, CPL_S_WORDS
+    CPL_S_PICTURE, CPL_S_DEBLOCK, CPL_S_NEXT, CPL_S_HUD, CPL_S_WORDS
 };
 static const char kCplSetWords[] =
     CPL_MSG_S_LOGS "|" CPL_MSG_S_AUTO "|" CPL_MSG_S_POPUPS "|" CPL_MSG_S_NOT_SAVED "|"
     CPL_MSG_AUTO_CRASH "|" CPL_MSG_AUTO_NO_HMI "|" CPL_MSG_AUTO_NO_USB "|" CPL_MSG_AUTO_PAUSE "|"
-    CPL_MSG_S_PICTURE "|" CPL_MSG_S_DEBLOCK "|" CPL_MSG_S_NEXT "\n"   /* en */
-    "Protokolle|Autostart|CIC-Meldungen|Nicht gespeichert|Absturz|HMI fehlt|USB fehlt|Pause|Bild|Deblocking|Ändert sich beim nächsten Verbinden\n"   /* de */
-    "Journaux|Ouverture auto|Messages CIC|Non enregistré|plantage|HMI absent|USB absent|pause|Image|Deblocking|Changement à la prochaine connexion\n"   /* fr */
-    "Registri|Avvio automatico|Messaggi CIC|Non salvato|errore|HMI assente|USB assente|pausa|Immagine|Deblocking|Cambia al prossimo collegamento\n"   /* it */
-    "Registros|Autoinicio|Mensajes CIC|No guardado|bloqueo|HMI ausente|USB ausente|pausa|Imagen|Deblocking|Cambia en la próxima conexión\n"   /* es */
-    "Logbestanden|Auto-openen|CIC-meldingen|Niet opgeslagen|crash|HMI ontbreekt|USB ontbreekt|pauze|Beeld|Deblocking|Verandert bij de volgende verbinding\n"   /* nl */
-    "Registos|Início auto|Mensagens CIC|Não guardado|falha|HMI ausente|USB ausente|pausa|Imagem|Deblocking|Muda na próxima ligação\n"   /* pt */
-    "Logi|Autostart|Komunikaty CIC|Nie zapisano|awaria|brak HMI|brak USB|pauza|Obraz|Deblocking|Zmiana przy następnym połączeniu\n"   /* pl */
-    "Логи|Автооткрытие|Сообщения CIC|Не сохранено|сбой|нет HMI|нет USB|пауза|Изображение|Deblocking|Изменится при следующем подключении\n"   /* ru */
-    "日志|自动启动|CIC消息|未保存|崩溃|无HMI|无USB|暂停|画面|Deblocking|下次连接时生效\n";   /* zh-Hans */
+    CPL_MSG_S_PICTURE "|" CPL_MSG_S_DEBLOCK "|" CPL_MSG_S_NEXT "|" CPL_MSG_S_HUD "\n"   /* en */
+    "Protokolle|Autostart|CIC-Meldungen|Nicht gespeichert|Absturz|HMI fehlt|USB fehlt|Pause|Bild|Deblocking|Ändert sich beim nächsten Verbinden|Navigation im HUD\n"   /* de */
+    "Journaux|Ouverture auto|Messages CIC|Non enregistré|plantage|HMI absent|USB absent|pause|Image|Deblocking|Changement à la prochaine connexion|Guidage sur le HUD\n"   /* fr */
+    "Registri|Avvio automatico|Messaggi CIC|Non salvato|errore|HMI assente|USB assente|pausa|Immagine|Deblocking|Cambia al prossimo collegamento|Indicazioni nell'HUD\n"   /* it */
+    "Registros|Autoinicio|Mensajes CIC|No guardado|bloqueo|HMI ausente|USB ausente|pausa|Imagen|Deblocking|Cambia en la próxima conexión|Indicaciones en el HUD\n"   /* es */
+    "Logbestanden|Auto-openen|CIC-meldingen|Niet opgeslagen|crash|HMI ontbreekt|USB ontbreekt|pauze|Beeld|Deblocking|Verandert bij de volgende verbinding|Route in de HUD\n"   /* nl */
+    "Registos|Início auto|Mensagens CIC|Não guardado|falha|HMI ausente|USB ausente|pausa|Imagem|Deblocking|Muda na próxima ligação|Direções no HUD\n"   /* pt */
+    "Logi|Autostart|Komunikaty CIC|Nie zapisano|awaria|brak HMI|brak USB|pauza|Obraz|Deblocking|Zmiana przy następnym połączeniu|Wskazówki na HUD\n"   /* pl */
+    "Логи|Автооткрытие|Сообщения CIC|Не сохранено|сбой|нет HMI|нет USB|пауза|Изображение|Deblocking|Изменится при следующем подключении|Маршрут на HUD\n"   /* ru */
+    "日志|自动启动|CIC消息|未保存|崩溃|无HMI|无USB|暂停|画面|Deblocking|下次连接时生效|HUD导航\n";   /* zh-Hans */
 
 /* Appends settings word (CPL_S_*) in lang to out (at most cap - 1 bytes in all); returns the new length. */
 static unsigned cpl_set_put(char *out, unsigned len, unsigned cap, int word, int lang) {

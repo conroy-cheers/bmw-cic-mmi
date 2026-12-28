@@ -61,6 +61,7 @@
       <raDataModel id="555" />
       <raDataModel id="556" />
       <raDataModel id="557" />
+      <raDataModel id="558" />
       <raBoolModel id="560" value="FALSE" />
       <raBoolModel id="561" value="FALSE" />
       <raBoolModel id="562" value="FALSE" />
@@ -69,6 +70,7 @@
       <raBoolModel id="565" value="FALSE" />
       <raBoolModel id="566" value="FALSE" />
       <raBoolModel id="567" value="FALSE" />
+      <raBoolModel id="568" value="FALSE" />
       <raDataModel id="636" />
       <raDataModel id="637" />
       <raDataModel id="639" />
@@ -104,6 +106,7 @@
           <button id="605" action="525" text="Dark mode" model="554" />
           <button id="607" action="527" text="Picture" model="556" />
           <checkbox id="608" action="528" model="567" textModel="557" />
+          <checkbox id="609" action="529" model="568" textModel="558" />
           <label id="604" text="" model="553">
             <properties><property id="2" value="false" /></properties>
           </label>

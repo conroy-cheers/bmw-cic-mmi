@@ -22,11 +22,11 @@
 # seconds from the car switched off to CarPlay's disconnect; without one on the stick the car keeps what it has).
 # popups.on: the CIC's popups over a full-screen CarPlay (README, "CIC messages over CarPlay"); also switched on the
 # CarPlay page's Settings, whose choice a stick without it keeps.
-# picture.txt, nodeblock.on: the Picture and Deblocking rows of the CarPlay page's Settings, whose choice a stick
-# without them keeps.
+# picture.txt, nodeblock.on, arrows.on: the Picture, Deblocking and Directions in HUD rows of the CarPlay page's
+# Settings, whose choice a stick without them keeps.
 # apnnav.on: experimental opt-in switch to patch apnnav in RAM for 0x58 navigation prompts (README); also switched in
 # the install menu's Config, whose choice a stick without it keeps.
-CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt popups.on apnnav.on picture.txt nodeblock.on"
+CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt popups.on apnnav.on picture.txt nodeblock.on arrows.on"
 CPL_SWITCHES="nosvs.on"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
 

@@ -68,6 +68,7 @@
 #include "cpl_name.h"
 #include "cpl_oem_icon.h"
 #include "iap2/iap2.h"
+#include "iap2/iap2_wire.h"
 #include "cpl_meta_iap2.h"
 #include "nav_align.h"
 #include "ndr_gps.h"
@@ -1298,11 +1299,13 @@ static void on_iap2_stage(void *user, enum iap2_link link, enum iap2_stage stage
     }
 }
 
+static void rg_clear(void);
 static void on_iap2_closed(void *user, enum iap2_link link, enum iap2_close_reason reason,
                            const char *detail)
 {
     (void)user;
     LOGI(TAG, "iap2[%d] closed: %s (%s)", (int)link, iap2_close_reason_name(reason), detail);
+    rg_clear();
     cpl_meta_link_closed(link);
     if (link == IAP2_LINK_USB) {
         pthread_mutex_lock(&g_lock);
@@ -1310,6 +1313,124 @@ static void on_iap2_closed(void *user, enum iap2_link link, enum iap2_close_reas
         pthread_mutex_unlock(&g_lock);
         g_closed = 1;
     }
+}
+
+/* ---- route guidance ----
+ * 0x5202: one maneuver of the route: 1 its number, 3 its kind, 8 the side of the road (1 left), 11 the way out's angle.
+ * 0x5201: 1 the state (0 none, 2 arrived), 10 / 11 / 12 the distance to the next maneuver (m, as text, its unit), 13 the
+ * numbers of the next maneuvers. The phone sends a whole route's maneuvers again when it changes. */
+#define RG_MANEUVERS 64
+struct rg_maneuver { uint8_t known, type, has_angle, left; int16_t angle; char road[64]; };
+/* The phone sends its route state every second, also when the car stands (longest gap seen: 4 s). After this long without
+ * one, the arrow on show may be an old one: none is shown then. */
+#define RG_STALE_MS 10000
+static pthread_mutex_t g_rg_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct rg_maneuver g_rg[RG_MANEUVERS];
+static int g_rg_state, g_rg_next = -1, g_rg_unit;
+static int g_rg_meters = -1;
+static int64_t g_rg_at;                             /* when the last 0x5201 came */
+static char g_rg_distance[12];
+
+static void rg_clear(void)
+{
+    pthread_mutex_lock(&g_rg_lock);
+    memset(g_rg, 0, sizeof(g_rg));
+    g_rg_state = g_rg_unit = 0;
+    g_rg_next = -1;
+    g_rg_meters = -1;
+    g_rg_distance[0] = '\0';
+    pthread_mutex_unlock(&g_rg_lock);
+}
+
+/* A text of the phone, cut to fit between two characters. */
+static void rg_text(char *to, size_t size, const struct iap2_param *p)
+{
+    size_t n = 0;
+    while (n < p->len && n + 1 < size && p->data[n]) {
+        to[n] = (char)p->data[n];
+        n++;
+    }
+    if (n < p->len && p->data[n])
+        while (n && ((unsigned char)p->data[n] & 0xc0) == 0x80)
+            n--;
+    to[n] = '\0';
+}
+
+static void rg_update(uint16_t id, const uint8_t *body, size_t len)
+{
+    struct iap2_param p;
+    uint16_t v;
+    uint8_t b;
+    if (!body || iap2_params_validate(body, len) != 0)
+        return;
+    pthread_mutex_lock(&g_rg_lock);
+    if (id == 0x5202) {
+        if (iap2_param_find(body, len, 1, &p) == 1 && iap2_param_u16(&p, &v) == 0 && v < RG_MANEUVERS) {
+            struct rg_maneuver *m = &g_rg[v];
+            memset(m, 0, sizeof(*m));
+            if (iap2_param_find(body, len, 3, &p) == 1 && iap2_param_u8(&p, &b) == 0) {
+                m->type = b;
+                m->known = 1;
+            }
+            if (iap2_param_find(body, len, 8, &p) == 1 && iap2_param_u8(&p, &b) == 0)
+                m->left = b == 1;
+            if (iap2_param_find(body, len, 4, &p) == 1)
+                rg_text(m->road, sizeof(m->road), &p);
+            if (iap2_param_find(body, len, 11, &p) == 1 && iap2_param_u16(&p, &v) == 0) {
+                m->angle = (int16_t)v;
+                m->has_angle = 1;
+            }
+        }
+    } else {
+        g_rg_at = mono_ms();
+        if (iap2_param_find(body, len, 1, &p) == 1 && iap2_param_u8(&p, &b) == 0)
+            g_rg_state = b;
+        if (iap2_param_find(body, len, 10, &p) == 1 && p.len == 4)
+            g_rg_meters = p.data[0] ? 0xffffff : p.data[1] << 16 | p.data[2] << 8 | p.data[3];
+        if (iap2_param_find(body, len, 11, &p) == 1 &&
+            iap2_param_string(&p, g_rg_distance, sizeof(g_rg_distance)) != 0)
+            g_rg_distance[0] = '\0';
+        if (iap2_param_find(body, len, 12, &p) == 1 && iap2_param_u8(&p, &b) == 0)
+            g_rg_unit = b;
+        if (iap2_param_find(body, len, 13, &p) == 1)
+            g_rg_next = p.len >= 2 ? (p.data[0] << 8 | p.data[1]) : -1;
+        if (g_rg_state == 0) {
+            g_rg_next = -1;
+            g_rg_meters = -1;
+            g_rg_distance[0] = '\0';
+        }
+    }
+    pthread_mutex_unlock(&g_rg_lock);
+}
+
+int cicplay_guidance(struct cpl_guidance *g)
+{
+    memset(g, 0, sizeof(*g));
+    g->meters = -1;
+    pthread_mutex_lock(&g_rg_lock);
+    if (mono_ms() - g_rg_at <= RG_STALE_MS && g_rg_state != 0 && g_rg_state != 2 && g_rg_next >= 0 && g_rg_next < RG_MANEUVERS && g_rg[g_rg_next].known) {
+        const struct rg_maneuver *m = &g_rg[g_rg_next];
+        g->active = 1;
+        g->type = m->type;
+        g->has_angle = m->has_angle;
+        g->angle = m->angle;
+        g->left_hand = m->left;
+        g->unit = g_rg_unit;
+        g->meters = g_rg_meters;
+        snprintf(g->distance, sizeof(g->distance), "%s", g_rg_distance);
+        snprintf(g->road, sizeof(g->road), "%s", m->road);
+    }
+    pthread_mutex_unlock(&g_rg_lock);
+    return 1;
+}
+
+/* The phone's messages (iAP2 thread). The route guidance is for the instrument cluster; nothing of it is logged: it has
+ * street names. */
+static void on_iap2_message(void *user, enum iap2_link link, uint16_t id, const uint8_t *body, size_t len)
+{
+    cpl_meta_on_iap2_message(user, link, id, body, len);     /* the track for the central display (cpl_meta.h) */
+    if (id == 0x5201 || id == 0x5202)
+        rg_update(id, body, len);
 }
 
 /* ---------------- Wireless transport callbacks ---------------- */
@@ -2198,6 +2319,7 @@ static void *worker(void *arg)
         .teardown_all = on_teardown_all,
         .phone_ids = on_phone_ids,
     };
+    rg_clear();
     /* Before the receiver: its callbacks may open voice streams at once. */
     voice_start();
     pthread_mutex_lock(&g_lock);
@@ -2228,7 +2350,7 @@ static void *worker(void *arg)
     static const struct iap2_callbacks icb = {
         .on_stage = on_iap2_stage,
         .on_closed = on_iap2_closed,
-        .on_message = cpl_meta_on_iap2_message,
+        .on_message = on_iap2_message,
         .on_location_wanted = on_location_wanted,
     };
 
