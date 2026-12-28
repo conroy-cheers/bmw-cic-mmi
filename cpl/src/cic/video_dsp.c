@@ -295,12 +295,10 @@ static void check_limits(const struct dsp_sps *s, int cabac)
     if (mbs > DSP_MAX_MBS)
         LOGW(TAG, "%u macroblocks > %u: more than the DSP decoder's arena is sized for", mbs,
              DSP_MAX_MBS);
-    if (cpr_stream_on() && l1_upscales(s->width, s->height))
-        LOGI(TAG, "%ux%u: enlarged to 1280x480 by Carmine (l1_set_upscale)", s->width, s->height);
-    else if (cpr_stream_on() && (s->width != 1280 || s->height != 480))
+    if (cpr_stream_on() && (s->width != 1280 || s->height != 480))
         LOGW(TAG, "RGB route offered 1280x480 but the phone sends %ux%u: the DSP writes it at 0,0 of "
                   "the 1280x480 displayable; the rest of the buffer is not cleared (L1's window is cut to the "
-                  "picture's width and centred, from the flip of the first picture of that width)",
+                  "picture's size and centred, from the flip of the first picture of that width)",
              s->width, s->height);
     if (s->width > DSP_SQUEEZE_WIDTH)
         LOGI(TAG, "width %u > %u: %s", s->width, DSP_SQUEEZE_WIDTH,
@@ -355,7 +353,7 @@ static int store_params(struct video *v, const uint8_t *sps, size_t nsps, const 
         check_limits(&s, dsp_pps_cabac(pps, npps));
         v->ring->width = s.width;
         v->ring->height = s.height;
-        l1_set_size(s.width, s.height);  /* narrower than 1280: a cut window, or enlarged */
+        l1_set_size(s.width, s.height);  /* smaller than 1280x480: L1's window cut and centred */
     } else {
         LOGW(TAG, "SPS not parsed: size left at %ux%u, L1's window the full screen", (unsigned)v->ring->width,
              (unsigned)v->ring->height);

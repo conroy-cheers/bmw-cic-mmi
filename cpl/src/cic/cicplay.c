@@ -966,7 +966,7 @@ static int upscale_size(int *w, int *h)
         LOGW(TAG, CPL_PICTURE_TXT " ignored: want WIDTHxHEIGHT, even, 640..1280 x 240..480");
     if (*w == CPL_WIDE_WIDTH && *h == CPL_HEIGHT)
         return 0;
-    LOGI(TAG, "smaller picture: %dx%d, enlarged by Carmine (" CPL_PICTURE_TXT ")", *w, *h);
+    LOGI(TAG, "smaller picture: %dx%d, shown at that size (" CPL_PICTURE_TXT ")", *w, *h);
     return 1;
 }
 
@@ -2235,15 +2235,12 @@ static void *worker(void *arg)
     /* The phone lays out for the 1280x480 panel. */
     ac.width_px = CPL_WIDE_WIDTH;
     {
-        /* or for a smaller picture of the same physical size, which Carmine enlarges */
+        /* or for a smaller picture of the same physical size, shown unscaled in the middle */
         int w = 0, h = 0;
         if (upscale_size(&w, &h)) {
             ac.width_px = w;
             ac.height_px = h;
-        } else {
-            w = h = 0;
         }
-        l1_set_upscale((unsigned)w, (unsigned)h);
     }
     ac.view_areas[0].width = ac.width_px;
     ac.view_areas[0].height = ac.height_px;

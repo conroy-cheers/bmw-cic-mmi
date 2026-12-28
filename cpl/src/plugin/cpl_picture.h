@@ -1,5 +1,6 @@
 /* The size of the picture CarPlay asks the phone for, as CPL_PICTURE_TXT holds it: "960x360". Anything smaller than the
- * panel is enlarged to it by Carmine (l1_layer.h, l1_set_upscale). For the Settings page's Picture row and Connect. */
+ * panel is shown at its own size in the middle of it (l1_layer.h, l1_set_size). For the Settings page's Picture row and
+ * Connect. */
 #ifndef CPL_PICTURE_H
 #define CPL_PICTURE_H
 

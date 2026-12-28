@@ -36,6 +36,7 @@
       <raAction id="526" />
       <raAction id="527" />
       <raAction id="528" />
+      <raAction id="529" />
       <hmiAction id="523" target="600" />
     </actions>
     <models>
