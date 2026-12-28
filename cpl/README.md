@@ -116,6 +116,15 @@ touches; if it cannot be written, the mark stays on the choice before.
 
 "With lights on" and "At night" need the car's signals. The line under the choices shows what the car says now.
 
+## Decoding without the deblocking filter (`CPLSET/nodeblock.on`)
+
+Experimental, off by default. An empty file `nodeblock.on` in `CPLSET/` on the stick makes the DSP skip H.264's
+deblocking filter from the next Connect after the install; an install without the file switches it back. In a simulator
+this took 12 to 17 % off the decode time of a scrolling home screen; it has not been measured in a car. The picture is
+then not exact: faint block edges and small marks beside text, which stay until the phone's next I frame. It needs the
+DSP blob and libcicplay.so of the same build or newer (an older one ignores it). `plugin.log` says
+`DSP deblocking filter: off`.
+
 ## Settings on the CIC (Settings button)
 
 The CarPlay page has four buttons, Connect, Disconnect, Phones and **Settings**, then a blank line and the status line

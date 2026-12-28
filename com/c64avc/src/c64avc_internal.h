@@ -380,7 +380,7 @@ struct c64avc_dec {
     int8_t          chg_prev_slot;
     uint8_t         chg_full;
     uint8_t         cur_mb_y_done;
-    uint8_t         pad2;
+    uint8_t         no_deblock;      /* c64avc_set_no_deblock() */
     uint32_t        pic_serial;      /* c64avc_pic_serial(): counts started pictures, never 0 once one started */
 };
 

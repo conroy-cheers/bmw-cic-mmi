@@ -115,6 +115,11 @@ void c64avc_set_scratch(c64avc_dec_t *dec, void *l2_scratch, uint32_t l2_scratch
 void c64avc_set_callbacks(c64avc_dec_t *dec, c64avc_row_cb row_cb, void *row_cb_user,
                           c64avc_yield_cb yield_cb, void *yield_cb_user);
 
+/* on = 1: every slice parsed from now on is decoded as if the stream had switched its deblocking filter off
+ * (disable_deblocking_filter_idc 1). Faster, but no longer what the encoder reconstructed: the difference carries
+ * on through P pictures until the next I picture. 0 (after c64avc_init): as the stream says. Kept over c64avc_reset. */
+void c64avc_set_no_deblock(c64avc_dec_t *dec, int on);
+
 /* L2 scratch a row_cb may use while it runs (the decoder has nothing in it between deblocking a row and the
  * callback's return): which = C64AVC_ROW_SCRATCH_MAIN (at least 11,760 B) or C64AVC_ROW_SCRATCH_REF (5,632 B).
  * Returns the 8-byte aligned area and its size in *bytes, NULL for another `which` or without scratch. Valid

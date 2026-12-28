@@ -787,6 +787,7 @@ static void dec_call(shim_inst_t *s, const uint8_t *buf, uint32_t len, uint32_t 
      * through the cache only when rgbout or the pool output asks (src_cpu) */
     avcd_c64avc_set_row_fn(&s->dec, row_fn, s);
     avcd_c64avc_set_lazy_inv(&s->dec, 1);
+    avcd_c64avc_set_no_deblock(&s->dec, (rgbout_host_flags() & RGBOUT_FLAG_NO_DEBLOCK) != 0u);
     rgbout_row_begin(s->rgb_m && !s->dec.display_order && !s->flushing, s->rgb_m);
     {
         uint32_t r0 = rgbout_row_ticks();

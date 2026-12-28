@@ -129,6 +129,11 @@ void rgbout_vui(uint32_t matrix_coeffs);
  * changed is found by rgbout_picture's comparison, not here. */
 void rgbout_decoded(void);
 
+/* The host's flags word (host block +0x34) as last read in this session: 0 before that, and from a host that has no
+ * flags. Bits this DSP does not know are to be ignored. */
+#define RGBOUT_FLAG_NO_DEBLOCK 0x1u     /* decode without the deblocking filter (c64avc_set_no_deblock) */
+uint32_t rgbout_host_flags(void);
+
 /* Get-picture call with a picture (o: the decoder's deferred output, the newest decoded picture). 1: handled here
  * (queued for VRAM, identical to the screen, skipped, dropped, or refused with last_err): vdd's pool frame is
  * not written. 0: no mailbox / enable 0 / host block unreadable: the caller copies into the pool frame as

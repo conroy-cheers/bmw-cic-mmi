@@ -1816,6 +1816,11 @@ static void *worker(void *arg)
         goto out;
     }
     g_rgb_offered = 1;
+    {
+        int nd = access(CPL_NODEBLOCK_ON, F_OK) == 0;
+        cpr_set_flags(nd ? CPR_FLAG_NO_DEBLOCK : 0u);
+        LOGI(TAG, "DSP deblocking filter: %s", nd ? "off (" CPL_NODEBLOCK_ON ")" : "on");
+    }
     cpr_set_stream_on(g_rgb_offered);
     /* The phone lays out for the 1280x480 panel. */
     ac.width_px = CPL_WIDE_WIDTH;
@@ -2297,6 +2302,8 @@ int cicplay_stopping(void) { return g_stop; }
 void cicplay_set_status(const char *s) { status(s); }
 
 /* The returned text may change under the caller; CPPlugin copies it at once. */
+
+/* The returned text may change under the caller; CPPlugin copies it at once. */
 const char *cicplay_status(void) { return g_status; }
 const char *cicplay_result(void) { return g_result; }
 
@@ -2477,6 +2484,8 @@ static void on_apple_arrived(void *user)
 }
 
 static volatile int g_rtl_watch;         /* the dongle's watch is wanted */
+
+/* io-usb is restarted (usb_qnx.c, a wired Connect after USB hung): the dongle's watch has its own connection to it. */
 
 /* io-usb is restarted (usb_qnx.c, a wired Connect after USB hung): the dongle's watch has its own connection to it. */
 static void on_usb_restart(int up)
