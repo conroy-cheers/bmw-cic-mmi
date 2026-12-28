@@ -229,10 +229,10 @@ struct video *video_open(struct display *display, const char *dump_path)
 {
     struct video *v = calloc(1, sizeof(*v));
     (void)display;
-    /* A new stream: the last one's picture width (l1_set_width) is not this one's. L1's window is the full screen
+    /* A new stream: the last one's picture width (l1_set_size) is not this one's. L1's window is the full screen
      * until this stream's SPS gives its width, so a stream whose SPS is never parsed is not shown in a window cut
      * for an earlier, narrower picture. */
-    l1_set_width(0);
+    l1_set_size(0, 0);
     if (!v)
         return NULL;
     pthread_mutex_init(&v->lock, NULL);
@@ -278,7 +278,9 @@ static void check_limits(const struct dsp_sps *s, int cabac)
     if (mbs > DSP_MAX_MBS)
         LOGW(TAG, "%u macroblocks > %u: more than the DSP decoder's arena is sized for", mbs,
              DSP_MAX_MBS);
-    if (cpr_stream_on() && (s->width != 1280 || s->height != 480))
+    if (cpr_stream_on() && l1_upscales(s->width, s->height))
+        LOGI(TAG, "%ux%u: enlarged to 1280x480 by Carmine (l1_set_upscale)", s->width, s->height);
+    else if (cpr_stream_on() && (s->width != 1280 || s->height != 480))
         LOGW(TAG, "RGB route offered 1280x480 but the phone sends %ux%u: the DSP writes it at 0,0 of "
                   "the 1280x480 displayable; the rest of the buffer is not cleared (L1's window is cut to the "
                   "picture's width and centred, from the flip of the first picture of that width)",
@@ -336,11 +338,11 @@ static int store_params(struct video *v, const uint8_t *sps, size_t nsps, const 
         check_limits(&s, dsp_pps_cabac(pps, npps));
         v->ring->width = s.width;
         v->ring->height = s.height;
-        l1_set_width(s.width);           /* narrower than 1280 (screen mirroring): L1's window cut and centred */
+        l1_set_size(s.width, s.height);  /* narrower than 1280: a cut window, or enlarged */
     } else {
         LOGW(TAG, "SPS not parsed: size left at %ux%u, L1's window the full screen", (unsigned)v->ring->width,
              (unsigned)v->ring->height);
-        l1_set_width(0);                 /* width not known: the whole surface, not a window cut for another width */
+        l1_set_size(0, 0);               /* size not known: the whole surface, not a window cut for another width */
     }
     dsp_vring_set_config(v->ring, avcc, (uint32_t)n);
     v->need_idr = 1;

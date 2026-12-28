@@ -11,8 +11,8 @@
  *                         aa: what the stick carries; Update ... for one that is installed),
  *                         Uninstall CarPlay, Uninstall Android Auto (has-cpl, has-aa: what is
  *                         installed on the CIC; each asks once more), Config, Close. Config:
- *                         Auto-open, nosvs.on and Drive side (LHD/RHD) toggles (CarPlay installed or on the
- *                         stick: before the first install only the stick's CPLSET/ is set),
+ *                         Auto-open, nosvs.on, Deblocking, Picture and Drive side (LHD/RHD) toggles
+ *                         (CarPlay installed or on the stick: before the first install only the stick's CPLSET/ is set),
  *                         Extract FS0 (raw copy of the CIC's flash to CICVER/, no restart), Back.
  *                         Close after a toggle that changed the CIC asks Restart now (/tmp/inst_reboot: the launcher
  *                         restarts the CIC) or Later. Every text on the screen but the bottom left line:
@@ -969,6 +969,10 @@ static void config_menu_build(const im_cic_env *env, int stick_cpl, item *cfg, i
         cfg[n++].code = "autoopen";
         cfg[n].label = info.nosvs_on ? T_NOSVS_ON : T_NOSVS_OFF;
         cfg[n++].code = "nosvs";
+        cfg[n].label = info.nodeblock_on ? T_DEBLOCK_OFF : T_DEBLOCK_ON;
+        cfg[n++].code = "nodeblock";
+        cfg[n].label = info.upscale_on ? T_PICTURE_SMALL : T_PICTURE_FULL;
+        cfg[n++].code = "upscale";
         cfg[n].label = info.rhd ? T_DRIVE_RHD : T_DRIVE_LHD;
         cfg[n++].code = "drive";
     }
@@ -1229,9 +1233,10 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
                 items = cfgv;
                 n = ncfg;
                 idle0 = now_ms();
-            } else if (!strcmp(code, "nosvs")) {
+            } else if (!strcmp(code, "nosvs") || !strcmp(code, "nodeblock") || !strcmp(code, "upscale")) {
                 keep_sel = m.sel;
-                toggled = run_switch_toggle(&k, &check0, &im_sw_nosvs);
+                toggled = run_switch_toggle(&k, &check0, !strcmp(code, "nosvs") ? &im_sw_nosvs :
+                                            !strcmp(code, "upscale") ? &im_sw_upscale : &im_sw_nodeblock);
                 if (toggled > changed) changed = toggled;
                 config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
                 items = cfgv;

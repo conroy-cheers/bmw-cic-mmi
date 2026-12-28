@@ -33,6 +33,7 @@ typedef struct {
     int on_cic;      /* cpl_dir exists as a directory: the states below are the CIC's, else the stick's CPLSET/ */
     int autoopen_on; /* neither autostart.off nor autostart.run there (the stick: no autostart.off) */
     int nosvs_on;    /* nosvs.on there */
+    int nodeblock_on, upscale_on;   /* nodeblock.on, upscale.on there */
     int rhd;         /* drive.txt there and reads 1 (CarPlay tells the phone right-hand drive); else LHD */
 } im_cpl_info;
 
@@ -124,6 +125,8 @@ static void im_cpl_read_info(const im_cic_env *env, im_cpl_info *info) {
     info->on_cic = im_cpl_on_cic(env);
     dir = info->on_cic ? env->cpl_dir : env->stick_cplset;
     info->nosvs_on = im_file_there(dir, "nosvs.on");
+    info->nodeblock_on = im_file_there(dir, "nodeblock.on");
+    info->upscale_on = im_file_there(dir, "upscale.on");
     info->rhd = im_drive_rhd(dir);
     /* autostart.run: CarPlay's mark of an automatic start under way, on the CIC only */
     info->autoopen_on = !im_file_there(dir, "autostart.off") && !(info->on_cic && im_file_there(dir, "autostart.run"));
@@ -185,6 +188,12 @@ typedef struct {
 
 static const im_cpl_switch im_sw_nosvs = {
     "nosvs.on", T_NOSVS, "instmenu.nosvs.write_failed", "instmenu.nosvs.remove_failed"};
+/* The file off is the filter on: the row shows the filter (T_DEBLOCK_*). */
+static const im_cpl_switch im_sw_nodeblock = {
+    "nodeblock.on", T_DEBLOCK, "instmenu.nodeblock.write_failed", "instmenu.nodeblock.remove_failed"};
+/* On from the menu is the empty file: CarPlay's default size (800x300). A size written into it by hand is lost here. */
+static const im_cpl_switch im_sw_upscale = {
+    "upscale.on", T_PICTURE, "instmenu.upscale.write_failed", "instmenu.upscale.remove_failed"};
 
 /* Toggle <cpl_dir>/<file> and mirror it to <stick>/CPLSET/<file> so the next CarPlay install keeps the chosen
  * state (the installer copies the stick's, or removes the CIC's when the stick has none); CarPlay not on the CIC

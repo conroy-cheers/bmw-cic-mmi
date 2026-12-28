@@ -269,6 +269,14 @@
  * frame, small picture errors that last until the next I frame. Set from the
  * stick (CPLSET/nodeblock.on), read by libcicplay at each Connect. */
 #define CPL_NODEBLOCK_ON CPL_DIR "/nodeblock.on"
+/* Exists = the phone is offered a picture smaller than the panel, which
+ * Carmine enlarges to 1280x480 (l1_set_upscale): less to decode, a softer
+ * picture. Empty: CPL_UPSCALE_W x CPL_UPSCALE_H (the panel's 8:3); or the size
+ * in it ("960x360"; 640..1280 x 240..480, even). Set from the stick
+ * (CPLSET/upscale.on), read by libcicplay at each Connect. */
+#define CPL_UPSCALE_ON CPL_DIR "/upscale.on"
+#define CPL_UPSCALE_W 800
+#define CPL_UPSCALE_H 300
 /* outputLatencyMicros declared in /info for the media streams (100 "media",
  * 102). 0 as DiPlay and Apple's receiver SDK stub declare, although the DRA300
  * path adds its 200 ms FIFO, up to 147 ms with the DSP (pull) and the DSP's own

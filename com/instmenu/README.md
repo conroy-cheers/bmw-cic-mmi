@@ -24,6 +24,10 @@ the CIC; the other plugin stays. Logs not yet on the stick are saved to `UNINSTA
   stale `autostart.run` crash marker and `autostart.retry` when enabling) and mirrors it in `CPLSET/autostart.off` on the stick.
 - **nosvs.on: ON / OFF** (shown as Auto-open) — toggles `/mnt/hbdebug/cpl/nosvs.on` and mirrors it in `CPLSET/` on
   the stick.
+- **Deblocking: ON / OFF** (shown as Auto-open) — OFF makes `nodeblock.on`, as above: CarPlay's video is decoded without
+  H.264's deblocking filter (`cpl/README.md`).
+- **Picture: full / small** (shown as Auto-open) — small makes `upscale.on`, as above: the phone sends 800x300, enlarged
+  to the panel by the graphics chip (`cpl/README.md`). Experimental.
 - **Drive side: LHD / RHD** (shown as Auto-open) — the side CarPlay tells the phone the driver sits on: writes
   `/mnt/hbdebug/cpl/drive.txt` (`0` LHD, `1` RHD) and the same in `CPLSET/drive.txt` on the stick, whose copy CarPlay's
   install puts on the CIC.
