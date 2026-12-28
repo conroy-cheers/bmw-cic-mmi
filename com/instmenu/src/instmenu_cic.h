@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "instmenu_text.h"
+#include "cpl_picture.h"   /* cpl/src/plugin, as iba_profiles.h */
 
 typedef struct {
     const char *codingtool_path; /* e.g. "/opt/bin/codingtool" */
@@ -33,7 +34,8 @@ typedef struct {
     int on_cic;      /* cpl_dir exists as a directory: the states below are the CIC's, else the stick's CPLSET/ */
     int autoopen_on; /* neither autostart.off nor autostart.run there (the stick: no autostart.off) */
     int nosvs_on;    /* nosvs.on there */
-    int nodeblock_on, upscale_on;   /* nodeblock.on, upscale.on there */
+    int nodeblock_on;   /* nodeblock.on there */
+    int picture_w, picture_h;   /* picture.txt: the size CarPlay asks the phone for (no file: the panel's) */
     int rhd;         /* drive.txt there and reads 1 (CarPlay tells the phone right-hand drive); else LHD */
 } im_cpl_info;
 
@@ -119,6 +121,19 @@ static int im_drive_rhd(const char *dir) {
     return v == 1;
 }
 
+/* <dir>/picture.txt as CarPlay reads it (cpl_picture.h). */
+static void im_picture(const char *dir, int *w, int *h) {
+    char path[256], text[32];
+    FILE *f;
+    size_t n = 0;
+    if (dir && snprintf(path, sizeof path, "%s/picture.txt", dir) < (int)sizeof path && (f = fopen(path, "r"))) {
+        n = fread(text, 1, sizeof text - 1, f);
+        fclose(f);
+    }
+    text[n] = 0;
+    cpl_picture_parse(text, w, h);
+}
+
 static void im_cpl_read_info(const im_cic_env *env, im_cpl_info *info) {
     const char *dir;
     memset(info, 0, sizeof *info);
@@ -126,7 +141,7 @@ static void im_cpl_read_info(const im_cic_env *env, im_cpl_info *info) {
     dir = info->on_cic ? env->cpl_dir : env->stick_cplset;
     info->nosvs_on = im_file_there(dir, "nosvs.on");
     info->nodeblock_on = im_file_there(dir, "nodeblock.on");
-    info->upscale_on = im_file_there(dir, "upscale.on");
+    im_picture(dir, &info->picture_w, &info->picture_h);
     info->rhd = im_drive_rhd(dir);
     /* autostart.run: CarPlay's mark of an automatic start under way, on the CIC only */
     info->autoopen_on = !im_file_there(dir, "autostart.off") && !(info->on_cic && im_file_there(dir, "autostart.run"));
@@ -191,9 +206,6 @@ static const im_cpl_switch im_sw_nosvs = {
 /* The file off is the filter on: the row shows the filter (T_DEBLOCK_*). */
 static const im_cpl_switch im_sw_nodeblock = {
     "nodeblock.on", T_DEBLOCK, "instmenu.nodeblock.write_failed", "instmenu.nodeblock.remove_failed"};
-/* On from the menu is the empty file: CarPlay's default size (800x300). A size written into it by hand is lost here. */
-static const im_cpl_switch im_sw_upscale = {
-    "upscale.on", T_PICTURE, "instmenu.upscale.write_failed", "instmenu.upscale.remove_failed"};
 
 /* Toggle <cpl_dir>/<file> and mirror it to <stick>/CPLSET/<file> so the next CarPlay install keeps the chosen
  * state (the installer copies the stick's, or removes the CIC's when the stick has none); CarPlay not on the CIC
@@ -283,55 +295,78 @@ static int im_cic_write_text(const char *path, const char *text) {
     return 0;
 }
 
-/* Switch the drive side CarPlay tells the phone (drive.txt: 0 LHD, 1 RHD; libcicplay reads it at each Connect) and
- * write it to <stick>/CPLSET/drive.txt too: the CarPlay install copies the stick's drive.txt onto the CIC
- * (CPL_SET_ONLY in cpl_install.sh), and the stick as built carries 0. CarPlay not on the CIC yet: the stick's alone.
- * Returns 0 (*new_rhd = 1 for RHD, 0 for LHD), or -1 with the error; a failed stick write puts the CIC's file back. */
-static int im_drive_toggle(const im_cic_env *env, int *new_rhd, const char **err_code, const char **err_why) {
+/* Write text to <cpl_dir>/<file> and to <stick>/CPLSET/<file>: the CarPlay install copies the stick's onto the CIC
+ * (CPL_SET_ONLY in cpl_install.sh). CarPlay not on the CIC yet: the stick's alone. Returns 0, or -1 with *err_why; a
+ * failed stick write puts the CIC's file back. */
+static int im_cpl_text_set(const im_cic_env *env, const char *file, const char *text, const char **err_why) {
     static char why[96];
-    char cic_path[256], stick_path[256];
-    int on_cic = im_cpl_on_cic(env), rhd, had_cic = 0;
-    const char *text;
+    char cic_path[256], stick_path[256], old[64];
+    int on_cic = im_cpl_on_cic(env), had_cic = 0;
 
-    *err_code = "instmenu.drive.write_failed";
     *err_why = "";
-    if ((on_cic && snprintf(cic_path, sizeof cic_path, "%s/drive.txt", env->cpl_dir) >= (int)sizeof cic_path) ||
-        snprintf(stick_path, sizeof stick_path, "%s/drive.txt", env->stick_cplset) >= (int)sizeof stick_path) {
+    if ((on_cic && snprintf(cic_path, sizeof cic_path, "%s/%s", env->cpl_dir, file) >= (int)sizeof cic_path) ||
+        snprintf(stick_path, sizeof stick_path, "%s/%s", env->stick_cplset, file) >= (int)sizeof stick_path) {
         *err_why = T_PATH_TOO_LONG;
         return -1;
     }
-    rhd = !im_drive_rhd(on_cic ? env->cpl_dir : env->stick_cplset);
-    text = rhd ? "1\n" : "0\n";
     if (on_cic) {
-        had_cic = (access(cic_path, F_OK) == 0);
+        FILE *f = fopen(cic_path, "r");
+        size_t n = 0;
+        if (f) {
+            had_cic = 1;
+            n = fread(old, 1, sizeof old - 1, f);
+            fclose(f);
+        }
+        old[n] = 0;
         if (im_cic_write_text(cic_path, text) != 0) {
-            im_cic_log(env, "drive.txt: write %s failed errno %d", cic_path, errno);
-            snprintf(why, sizeof why, T_WRITE_ON_CIC, "drive.txt");
+            im_cic_log(env, "%s: write %s failed errno %d", file, cic_path, errno);
+            snprintf(why, sizeof why, T_WRITE_ON_CIC, file);
             *err_why = why;
             return -1;
         }
     }
     if (mkdir(env->stick_cplset, 0777) != 0 && errno != EEXIST) {
-        im_cic_log(env, "drive.txt: mkdir %s failed errno %d", env->stick_cplset, errno);
+        im_cic_log(env, "%s: mkdir %s failed errno %d", file, env->stick_cplset, errno);
         *err_why = T_NO_CPLSET;
     } else if (im_cic_write_text(stick_path, text) != 0) {
-        im_cic_log(env, "drive.txt: write %s failed errno %d", stick_path, errno);
-        snprintf(why, sizeof why, T_WRITE_ON_STICK, "drive.txt");
+        im_cic_log(env, "%s: write %s failed errno %d", file, stick_path, errno);
+        snprintf(why, sizeof why, T_WRITE_ON_STICK, file);
         *err_why = why;
     }
     if (*err_why[0]) {
-        if (on_cic && (had_cic ? im_cic_write_text(cic_path, rhd ? "0\n" : "1\n") : unlink(cic_path)) != 0)
-            im_cic_log(env, "drive.txt: putting %s back failed errno %d", cic_path, errno);
+        if (on_cic && (had_cic ? im_cic_write_text(cic_path, old) : unlink(cic_path)) != 0)
+            im_cic_log(env, "%s: putting %s back failed errno %d", file, cic_path, errno);
         return -1;
     }
-    *err_code = "";
-    *new_rhd = rhd;
-    if (on_cic) im_cic_log(env, "drive.txt: %s (%s and %s)", rhd ? "RHD" : "LHD", cic_path, stick_path);
-    else im_cic_log(env, "drive.txt: %s in %s, the stick only (CarPlay not on the CIC: its install takes it)",
-                    rhd ? "RHD" : "LHD", stick_path);
+    if (on_cic) im_cic_log(env, "%s: %.*s (%s and %s)", file, (int)strcspn(text, "\n"), text, cic_path, stick_path);
+    else im_cic_log(env, "%s: %.*s in %s, the stick only (CarPlay not on the CIC: its install takes it)", file,
+                    (int)strcspn(text, "\n"), text, stick_path);
     return 0;
 }
 
+/* Switch the drive side CarPlay tells the phone (drive.txt: 0 LHD, 1 RHD; libcicplay reads it at each Connect).
+ * Returns 0 (*new_rhd = 1 for RHD, 0 for LHD), or -1 with the error. */
+static int im_drive_toggle(const im_cic_env *env, int *new_rhd, const char **err_code, const char **err_why) {
+    int rhd = !im_drive_rhd(im_cpl_on_cic(env) ? env->cpl_dir : env->stick_cplset);
+    *err_code = "instmenu.drive.write_failed";
+    if (im_cpl_text_set(env, "drive.txt", rhd ? "1\n" : "0\n", err_why) != 0) return -1;
+    *err_code = "";
+    *new_rhd = rhd;
+    return 0;
+}
+
+/* The next picture size (picture.txt, cpl_picture.h; libcicplay reads it at each Connect). 0, or -1 with the error. */
+static int im_picture_step(const im_cic_env *env, const char **err_code, const char **err_why) {
+    char text[CPL_PICTURE_TEXT];
+    int w, h;
+    im_picture(im_cpl_on_cic(env) ? env->cpl_dir : env->stick_cplset, &w, &h);
+    cpl_picture_next(&w, &h);
+    strcpy(text + cpl_picture_put(text, w, h), "\n");
+    *err_code = "instmenu.picture.write_failed";
+    if (im_cpl_text_set(env, "picture.txt", text, err_why) != 0) return -1;
+    *err_code = "";
+    return 0;
+}
 
 /* Toggle CarPlay auto-open (/mnt/hbdebug/cpl/autostart.off, plus clearing a stale
  * autostart.run crash marker and autostart.retry when enabling) and mirror autostart.off in

@@ -78,6 +78,7 @@
 #include "usb_rtl8821cu_qnx.h"
 #include "voice_qnx.h"
 #include "net/cp_mdns.h"
+#include "plugin/cpl_picture.h"
 #include "wireless/cp_wireless.h"
 #include "wireless/ap_mlme.h"
 
@@ -804,27 +805,22 @@ static void on_mirror_session(void *user, int on)
     }
 }
 
-/* CPL_UPSCALE_ON: 1 and the size to offer the phone, 0 when there is no such file (or it asks for the panel's size). */
+/* CPL_PICTURE_TXT: 1 and the size to offer the phone when it is smaller than the panel, else 0. */
 static int upscale_size(int *w, int *h)
 {
-    FILE *f = fopen(CPL_UPSCALE_ON, "r");
-    int fw = 0, fh = 0, n;
+    char text[32];
+    size_t n;
+    FILE *f = fopen(CPL_PICTURE_TXT, "r");
     if (!f)
         return 0;
-    n = fscanf(f, "%dx%d", &fw, &fh);
+    n = fread(text, 1, sizeof(text) - 1, f);
+    text[n] = 0;
     fclose(f);
-    if (n == 2 && fw == CPL_WIDE_WIDTH && fh == CPL_HEIGHT)
+    if (!cpl_picture_parse(text, w, h))
+        LOGW(TAG, CPL_PICTURE_TXT " ignored: want WIDTHxHEIGHT, even, 640..1280 x 240..480");
+    if (*w == CPL_WIDE_WIDTH && *h == CPL_HEIGHT)
         return 0;
-    if (n != 2 || fw < 640 || fw > CPL_WIDE_WIDTH || fh < 240 || fh > CPL_HEIGHT || ((fw | fh) & 1)) {
-        if (n > 0)
-            LOGW(TAG, CPL_UPSCALE_ON ": want WIDTHxHEIGHT, even, 640..1280 x 240..480: %dx%d used", CPL_UPSCALE_W,
-                 CPL_UPSCALE_H);
-        fw = CPL_UPSCALE_W;
-        fh = CPL_UPSCALE_H;
-    }
-    *w = fw;
-    *h = fh;
-    LOGI(TAG, "smaller picture: %dx%d, enlarged by Carmine (" CPL_UPSCALE_ON ")", fw, fh);
+    LOGI(TAG, "smaller picture: %dx%d, enlarged by Carmine (" CPL_PICTURE_TXT ")", *w, *h);
     return 1;
 }
 
@@ -850,7 +846,7 @@ static int mirror_start(struct session *s, const struct airplay_config *ac, stru
     mc.listen_address = ac->listen_address;
     /* Offer a square 1040x1040 box (above iOS's 720p floor) so 19.5:9 phones fit to 1040x480 in landscape
      * and 480x1040 in portrait (which the DSP rotates 90 deg CCW to 1040x480), filling full 480px height. */
-    mc.width_px = 1040;     /* whatever CarPlay is offered (CPL_UPSCALE_ON): the route is always 1280 wide */
+    mc.width_px = 1040;     /* whatever CarPlay is offered (CPL_PICTURE_TXT): the route is always 1280 wide */
     mc.height_px = 1040;
     mc.max_fps = ac->max_fps;
     g_mirror_live = 0;
@@ -1627,6 +1623,8 @@ static void *worker(void *arg)
         if (upscale_size(&w, &h)) {
             ac.width_px = w;
             ac.height_px = h;
+        } else {
+            w = h = 0;
         }
         l1_set_upscale((unsigned)w, (unsigned)h);
     }

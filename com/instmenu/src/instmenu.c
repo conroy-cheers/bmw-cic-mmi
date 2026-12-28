@@ -961,6 +961,7 @@ static int mark_reboot(void) {
 /* stick_cpl: the stick carries CarPlay. Its switches are offered when CarPlay is on the CIC or about to be: before the
  * first install they are set on the stick, and that install takes them. */
 static void config_menu_build(const im_cic_env *env, int stick_cpl, item *cfg, int *ncfg, screen *s) {
+    static char picture[32];
     im_cpl_info info;
     int n = 0;
     im_cpl_read_info(env, &info);
@@ -971,8 +972,9 @@ static void config_menu_build(const im_cic_env *env, int stick_cpl, item *cfg, i
         cfg[n++].code = "nosvs";
         cfg[n].label = info.nodeblock_on ? T_DEBLOCK_OFF : T_DEBLOCK_ON;
         cfg[n++].code = "nodeblock";
-        cfg[n].label = info.upscale_on ? T_PICTURE_SMALL : T_PICTURE_FULL;
-        cfg[n++].code = "upscale";
+        snprintf(picture, sizeof picture, T_PICTURE_SIZE, info.picture_w, info.picture_h);
+        cfg[n].label = picture;
+        cfg[n++].code = "picture";
         cfg[n].label = info.rhd ? T_DRIVE_RHD : T_DRIVE_LHD;
         cfg[n++].code = "drive";
     }
@@ -1039,6 +1041,21 @@ static int run_drive_toggle(knob_t *k, unsigned long *check0) {
     on_cic = im_cpl_on_cic(&env);
     if (im_drive_toggle(&env, &new_rhd, &code, &why) != 0) {
         toggle_failed(k, check0, T_DRIVE, code, why);
+        return TOGGLE_FAILED;
+    }
+    sync();
+    return on_cic ? TOGGLE_CIC : TOGGLE_STICK;
+}
+
+/* The next picture size: its row in Config shows it. CarPlay reads it at the next Connect. TOGGLE_*. */
+static int run_picture_step(knob_t *k, unsigned long *check0) {
+    im_cic_env env;
+    const char *code = "", *why = "";
+    int on_cic;
+    cic_env_init(&env);
+    on_cic = im_cpl_on_cic(&env);
+    if (im_picture_step(&env, &code, &why) != 0) {
+        toggle_failed(k, check0, T_PICTURE, code, why);
         return TOGGLE_FAILED;
     }
     sync();
@@ -1233,10 +1250,17 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
                 items = cfgv;
                 n = ncfg;
                 idle0 = now_ms();
-            } else if (!strcmp(code, "nosvs") || !strcmp(code, "nodeblock") || !strcmp(code, "upscale")) {
+            } else if (!strcmp(code, "nosvs") || !strcmp(code, "nodeblock")) {
                 keep_sel = m.sel;
-                toggled = run_switch_toggle(&k, &check0, !strcmp(code, "nosvs") ? &im_sw_nosvs :
-                                            !strcmp(code, "upscale") ? &im_sw_upscale : &im_sw_nodeblock);
+                toggled = run_switch_toggle(&k, &check0, !strcmp(code, "nosvs") ? &im_sw_nosvs : &im_sw_nodeblock);
+                if (toggled > changed) changed = toggled;
+                config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
+                items = cfgv;
+                n = ncfg;
+                idle0 = now_ms();
+            } else if (!strcmp(code, "picture")) {
+                keep_sel = m.sel;
+                toggled = run_picture_step(&k, &check0);
                 if (toggled > changed) changed = toggled;
                 config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
                 items = cfgv;

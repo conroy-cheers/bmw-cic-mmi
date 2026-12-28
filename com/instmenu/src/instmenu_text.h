@@ -48,8 +48,7 @@
 #define T_NOSVS_OFF "nosvs.on: OFF"
 #define T_DEBLOCK_ON "Deblocking: ON"   /* nodeblock.on not there */
 #define T_DEBLOCK_OFF "Deblocking: OFF" /* faster, small picture errors */
-#define T_PICTURE_FULL "Picture: full"
-#define T_PICTURE_SMALL "Picture: small" /* upscale.on: fewer pixels, enlarged */
+#define T_PICTURE_SIZE "Picture: %dx%d" /* picture.txt: smaller is faster and softer */
 #define T_DRIVE_LHD "Drive side: LHD" /* what CarPlay tells the phone: left-hand drive */
 #define T_DRIVE_RHD "Drive side: RHD" /* right-hand drive */
 #define T_EXTRACT_FS0 "Extract FS0" /* also the title of its screen */

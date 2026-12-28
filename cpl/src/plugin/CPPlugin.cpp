@@ -108,10 +108,10 @@ namespace {
 enum {
     ACTION_BACK_MAIN = 303,
     ACTION_CONNECT = 381, ACTION_DISCONNECT = 387, ACTION_LOGS = 304,
-    ACTION_AUTO = 389,
+    ACTION_AUTO = 389, ACTION_PICTURE = 390,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
-    MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
+    MODEL_BTN_FIRST = 440,   /* 440..444: button labels, in CPL_W_BTN_* order */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
     CP_SCREEN = 410, CP_KEYS = 411,
     CP_EVENT_VISIBLE = 11, CP_PARAM_VISIBLE = 23,
@@ -127,6 +127,7 @@ enum {
 #include "cpl_hmi.cpp"
 #endif
 #include "ptt_stock.h"
+#include "cpl_picture.h"
 #include "cpl_auto_mark.h"
 
 /* ---------------- minimal shim helpers (NOR flash) ---------------- */
@@ -237,10 +238,25 @@ static void sh_ui(void* a, unsigned m, const char* v) {
 /* ---------------- page language (cpl_i18n.h) ---------------- */
 static volatile int sh_lang = CPL_LANG_EN;   /* column, from the CIC's mmi.language */
 static int sh_cic_lang = 0;                  /* the mmi.language number, 0 until one is read */
+/* The picture's size as the next Connect takes it (CPL_PICTURE_TXT). */
+static void sh_picture(int* w, int* h) {
+    char t[32]; int n = 0;
+    int f = open(CPL_PICTURE_TXT, 0);
+    if (f >= 0) { n = read(f, t, sizeof t - 1); close(f); }
+    t[n > 0 ? n : 0] = 0;
+    cpl_picture_parse(t, w, h);
+}
 static void sh_buttons(void* a) {
-    for (int i = 0; i < 4; ++i) {   /* CPL_W_BTN_CONNECT.. in model order */
+    for (int i = 0; i < 5; ++i) {   /* CPL_W_BTN_CONNECT.. in model order */
         char b[64];
-        b[cpl_word_put(b, 0, sizeof b, CPL_W_BTN_CONNECT + i, sh_lang)] = 0;
+        unsigned n = cpl_word_put(b, 0, sizeof b - CPL_PICTURE_TEXT - 2, CPL_W_BTN_CONNECT + i, sh_lang);
+        b[n] = 0;
+        if (CPL_W_BTN_CONNECT + i == CPL_W_BTN_PICTURE) {   /* "Picture: 960x360" */
+            int w, h;
+            sh_picture(&w, &h);
+            n = sh_put_str(b, n, ": ");
+            cpl_picture_put(b + n, w, h);
+        }
         sh_ui(a, MODEL_BTN_FIRST + i, b);
     }
 }
@@ -612,6 +628,22 @@ static bool onLogs(void* obj, const bmw::Parcel&) {
     else sh_status_line_pre(obj);
     return true;
 }
+/* The next size of kCplPictures, taken by libcicplay at the next Connect (a session keeps the one it started with). */
+static bool onPicture(void* obj, const bmw::Parcel&) {
+    int w, h, ok = 0;
+    char t[CPL_PICTURE_TEXT];
+    sh_picture(&w, &h);
+    cpl_picture_next(&w, &h);
+    int n = (int)cpl_picture_put(t, w, h);
+    t[n++] = '\n';
+    int f = open(CPL_PICTURE_TXT, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f >= 0) { ok = write(f, t, n) == n && fsync(f) == 0; close(f); }
+    if (ok) sh_clog_val("picture size from the next Connect: width * 1000 + height", w * 1000 + h);
+    else sh_clog_val("[cpl.picture.write_failed] picture.txt not written, errno", errno);
+    sh_buttons(obj);                     /* what the file really holds now */
+    sh_status(obj, ok ? CPL_MSG_PICTURE_SET : CPL_MSG_OPERATION_FAILED);
+    return true;
+}
 static bool onLocation(void*, const bmw::Parcel& parcel) {
     char text[64];
     if (sh_parcel_text(parcel, text, sizeof text) && sh_hmi) sh_hmi->on_location(text);
@@ -873,6 +905,7 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DISCONNECT, &onDisconnect);
     sh_add(app, ACTION_AUTO, &onAuto);
     sh_add(app, ACTION_LOGS, &onLogs);
+    sh_add(app, ACTION_PICTURE, &onPicture);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);

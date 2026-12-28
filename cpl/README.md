@@ -107,18 +107,30 @@ this took 12 to 17 % off the decode time of a scrolling home screen; it has not 
 then not exact: faint block edges and small marks beside text, which stay until the phone's next I frame. It needs the
 DSP blob and libcicplay.so of the same build or newer (an older one ignores it). `plugin.log` says
 `DSP deblocking filter: off`.
+The install menu's **Config** can switch it too (`com/instmenu`).
 
-## A smaller picture, enlarged by the graphics chip (`CPLSET/upscale.on`)
+## Picture size (the **Picture** button, `CPLSET/picture.txt`)
 
-Experimental, off by default, **not yet tried in a car**. With a file `upscale.on` in `CPLSET/` on the stick, the phone is
-asked for a smaller picture, which the DSP decodes in less time and Carmine enlarges to 1280x480. An empty file means
-800x300 (the panel's 8:3); or write a size into it, for example `960x360` (even numbers, 640 to 1280 by 240 to 480).
-Another shape than 8:3 comes out stretched. Not known: whether the iPhone accepts so low a picture (then try `800x480`),
-and whether the scaler works outside the reversing camera's mode; if it does not, the picture stands small in the top left
-corner: install without the file. After trying it, check the reversing camera's picture. `plugin.log` says
-`smaller picture:` at Connect and `enlarging` with the first picture.
+Experimental, **not yet tried in a car**; without a choice the picture is 1280x480, as before. The phone can be asked for a
+smaller picture, which the DSP decodes in less time and Carmine enlarges to the panel; it is softer. The **Picture** button
+on the CarPlay page steps through the sizes and shows the one chosen; it applies at the next Connect (Disconnect, then
+Connect), without a restart of the CIC:
 
-Both this and `nodeblock.on` can also be switched in the install menu under **Config** (`com/instmenu`).
+| Size | Decode time per frame (simulator, scrolling home screen) |
+|---|---|
+| 1280x480 | 100 % |
+| 1024x384 | 68 % |
+| 960x360 | 63 % |
+| 800x300 | 47 % |
+| 800x480 | 72 %, stretched: only in case the iPhone refuses the lower ones |
+
+The size is kept in `/mnt/hbdebug/cpl/picture.txt`. The install menu's **Config** has the same choice (`com/instmenu`), and
+a `picture.txt` in `CPLSET/` on the stick sets it at the install; without one the car keeps what it has. Any other size can
+be written into the file: `WIDTHxHEIGHT`, even numbers, 640 to 1280 by 240 to 480, 8:3 to keep the shape.
+
+Not known: which sizes the iPhone accepts, and whether the scaler works outside the reversing camera's mode; if it does
+not, the picture stands small in the top left corner: choose 1280x480 again. After trying it, check the reversing camera's
+picture. `plugin.log` says `smaller picture:` at Connect and `enlarging` with the first picture.
 
 ## Languages
 
