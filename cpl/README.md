@@ -131,6 +131,18 @@ then not exact: faint block edges and small marks beside text, which stay until 
 DSP blob and libcicplay.so of the same build or newer (an older one ignores it). `plugin.log` says
 `DSP deblocking filter: off`.
 
+## A smaller picture, enlarged by the graphics chip (`CPLSET/upscale.on`)
+
+Experimental, off by default, **not yet tried in a car**. With a file `upscale.on` in `CPLSET/` on the stick, the phone is
+asked for a smaller picture, which the DSP decodes in less time and Carmine enlarges to 1280x480. An empty file means
+800x300 (the panel's 8:3); or write a size into it, for example `960x360` (even numbers, 640 to 1280 by 240 to 480).
+Another shape than 8:3 comes out stretched. Not known: whether the iPhone accepts so low a picture (then try `800x480`),
+and whether the scaler works outside the reversing camera's mode; if it does not, the picture stands small in the top left
+corner: install without the file. After trying it, check the reversing camera's picture. `plugin.log` says
+`smaller picture:` at Connect and `enlarging` with the first picture.
+
+Both this and `nodeblock.on` can also be switched in the install menu under **Config** (`com/instmenu`).
+
 ## Settings on the CIC (Settings button)
 
 The CarPlay page has four buttons, Connect, Disconnect, Phones and **Settings**, then a blank line and the status line
