@@ -122,32 +122,43 @@ touches; if it cannot be written, the mark stays on the choice before.
 
 "With lights on" and "At night" need the car's signals. The line under the choices shows what the car says now.
 
-## Decoding without the deblocking filter (`CPLSET/nodeblock.on`)
+## Decoding without the deblocking filter (**Settings > Deblocking**, `CPLSET/nodeblock.on`)
 
-Experimental, off by default. An empty file `nodeblock.on` in `CPLSET/` on the stick makes the DSP skip H.264's
-deblocking filter from the next Connect after the install; an install without the file switches it back. In a simulator
-this took 12 to 17 % off the decode time of a scrolling home screen; it has not been measured in a car. The picture is
+Experimental; the filter is on by default. **Apple CarPlay > Settings > Deblocking** switches H.264's deblocking filter
+off and on. It applies at the next Connect (Disconnect, then Connect), without a restart of the CIC. Off is an empty file
+`nodeblock.on` in `/mnt/hbdebug/cpl`; one in `CPLSET/` on the stick switches the filter off at the install, and without
+one the car keeps what it has. In a simulator this took 12 to 17 % off the decode time of a scrolling home screen; it has not been measured in a car. The picture is
 then not exact: faint block edges and small marks beside text, which stay until the phone's next I frame. It needs the
 DSP blob and libcicplay.so of the same build or newer (an older one ignores it). `plugin.log` says
 `DSP deblocking filter: off`.
 
-## A smaller picture, enlarged by the graphics chip (`CPLSET/upscale.on`)
+## Picture size (**Settings > Picture**, `CPLSET/picture.txt`)
 
-Experimental, off by default, **not yet tried in a car**. With a file `upscale.on` in `CPLSET/` on the stick, the phone is
-asked for a smaller picture, which the DSP decodes in less time and Carmine enlarges to 1280x480. An empty file means
-800x300 (the panel's 8:3); or write a size into it, for example `960x360` (even numbers, 640 to 1280 by 240 to 480).
-Another shape than 8:3 comes out stretched. Not known: whether the iPhone accepts so low a picture (then try `800x480`),
-and whether the scaler works outside the reversing camera's mode; if it does not, the picture stands small in the top left
-corner: install without the file. After trying it, check the reversing camera's picture. `plugin.log` says
-`smaller picture:` at Connect and `enlarging` with the first picture.
+Experimental, **not yet tried in a car**; without a choice the picture is 1280x480, as before. The phone can be asked for a
+smaller picture, which the DSP decodes in less time and Carmine enlarges to the panel; it is softer. **Apple CarPlay >
+Settings > Picture** steps through the sizes and shows the one chosen; it applies at the next Connect (Disconnect, then
+Connect), without a restart of the CIC:
 
-Both this and `nodeblock.on` can also be switched in the install menu under **Config** (`com/instmenu`).
+| Size | Decode time per frame (simulator, scrolling home screen) |
+|---|---|
+| 1280x480 | 100 % |
+| 1024x384 | 68 % |
+| 960x360 | 63 % |
+| 800x300 | 47 % |
+| 800x480 | 72 %, stretched: only in case the iPhone refuses the lower ones |
+
+The size is kept in `/mnt/hbdebug/cpl/picture.txt`. A `picture.txt` in `CPLSET/` on the stick sets it at the install; without one the car keeps what it has. Any other size can
+be written into the file: `WIDTHxHEIGHT`, even numbers, 640 to 1280 by 240 to 480, 8:3 to keep the shape.
+
+Not known: which sizes the iPhone accepts, and whether the scaler works outside the reversing camera's mode; if it does
+not, the picture stands small in the top left corner: choose 1280x480 again. After trying it, check the reversing camera's
+picture. `plugin.log` says `smaller picture:` at Connect and `enlarging` with the first picture.
 
 ## Settings on the CIC (Settings button)
 
 The CarPlay page has four buttons, Connect, Disconnect, Phones and **Settings**, then a blank line and the status line
-("Waiting" while there is nothing else to say). Settings opens a page with three rows, each with BMW's own checkbox, and
-the **Dark mode** row (see [Dark mode](#dark-mode)): pushing a checkbox row switches it on or off, and the page stays
+("Waiting" while there is nothing else to say). Settings opens a page with four rows, each with BMW's own checkbox, and
+the **Dark mode** (see [Dark mode](#dark-mode)) and **Picture** (above; each push is the next size) rows: pushing a checkbox row switches it on or off, and the page stays
 open. Back goes to the CarPlay page:
 
 | Row | File in `/mnt/hbdebug/cpl` | Takes effect |
@@ -155,6 +166,8 @@ open. Back goes to the CarPlay page:
 | Logging | `logs.on` (on) | `plugin.log` at once, the session's logs (`cicplay.log` and the rest) from the next Connect |
 | Auto-open | `autostart.off` (off) | at once |
 | CIC messages | `popups.on` (on) | the next time CarPlay is shown (see [below](#cic-messages-over-carplay)) |
+| Deblocking | `nodeblock.on` (off) | from the next Connect |
+| Picture | `picture.txt` | from the next Connect |
 
 The tick is how the setting really is: if its file cannot be written or removed, the setting and its tick stay as they
 were and the line under the rows says "Not saved". If auto-open cannot run, its row says why: "Auto-open (crash)",

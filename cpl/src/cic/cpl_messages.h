@@ -42,6 +42,9 @@
 #define CPL_MSG_S_AUTO "Auto-open"
 #define CPL_MSG_S_POPUPS "CIC messages" /* the CIC's popups over CarPlay (popups.on) */
 #define CPL_MSG_S_NOT_SAVED "Not saved"
+#define CPL_MSG_S_PICTURE "Picture" /* then ": 960x360" */
+#define CPL_MSG_S_DEBLOCK "Deblocking"
+#define CPL_MSG_S_NEXT "Changes at the next Connect" /* the note after Picture or Deblocking */
 /* Why auto-open does not run, after its name: "Auto-open (crash)" */
 #define CPL_MSG_AUTO_CRASH "crash" /* crashed during an auto start */
 #define CPL_MSG_AUTO_NO_HMI "noHMI" /* HmiMain not supported */
