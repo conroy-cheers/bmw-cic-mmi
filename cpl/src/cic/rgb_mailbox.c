@@ -41,6 +41,7 @@ static uint32_t g_sent;                  /* records put; the host block's word i
 static uint32_t g_drop, g_drop_lo;       /* of them dropped by cicaalive, and the 16 bits last seen */
 static int g_sent_on;
 static uint64_t g_arrival[CPR_ARRIVALS];
+static uint32_t g_flags;                 /* cpr_set_flags */
 static int g_clock_on;                   /* the clock control is enabled for g_session */
 
 const char *cpr_err_name(uint32_t e)
@@ -261,6 +262,13 @@ uint32_t cpr_mailbox_bus(void)
     return b;
 }
 
+void cpr_set_flags(uint32_t flags)
+{
+    pthread_mutex_lock(&g_lock);
+    g_flags = flags;
+    pthread_mutex_unlock(&g_lock);
+}
+
 void cpr_set_stream_on(int on)
 {
     pthread_mutex_lock(&g_lock);
@@ -340,7 +348,7 @@ uint32_t cpr_session_begin(void)
     g_sent = g_drop = g_drop_lo = 0;
     g_sent_on = 0;
     g_mb[CPR_H_SENT] = 0;
-    g_mb[CPR_H_FLAGS] = 0;
+    g_mb[CPR_H_FLAGS] = g_flags;
     g_mb[CPR_H_SESSION] = s;
     clock_control(s);
     pthread_mutex_unlock(&g_lock);
